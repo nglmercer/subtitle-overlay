@@ -1,0 +1,9 @@
+/target/
+/models/
+/recordings/
+**/__pycache__/
+**/.venv/
+**/node_modules/
+.env
+*.gguf
+*.safetensors
