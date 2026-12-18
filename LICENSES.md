@@ -1,6 +1,6 @@
 # License and attribution inventory
 
-Proposed project code license: MIT, subject to confirmation before the first implementation release. Reference dependencies retain their own terms.
+The original code in Subtitle Overlay is available under the [MIT License](LICENSE). This covers the Rust library, C interface, examples, desktop controls, tests and Shell integration. Third-party components and speech and translation models retain their own terms.
 
 | Component | Reported license / source |
 | --- | --- |

@@ -85,7 +85,8 @@ The package command builds a Linux archive, a Shell extension ZIP and SHA-256 ch
 | [Model integration](docs/MODELS.md) | Existing projects, exact artifacts and inference contracts |
 | [Validation](docs/VALIDATION.md) | Integration, safety, latency and accuracy tests |
 | [Contributing](CONTRIBUTING.md) | Development and evidence requirements |
-| [Licensing](LICENSES.md) | Third-party attribution and model terms |
+| [MIT License](LICENSE) | Project source code |
+| [Third-party notices](LICENSES.md) | Dependency attribution and model terms |
 
 The core library accepts plain text from any application. Model runtimes and microphone handling belong to the example application. The example supports both translation directions and can operate locally after models have been downloaded.
 

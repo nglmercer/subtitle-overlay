@@ -25,7 +25,14 @@ def files():
     yield Path("include/subtitle_overlay.h"), "include/subtitle_overlay.h"
     for name in ["basic", "timed", "multi_monitor"]:
         yield target / "examples" / name, f"bin/{name}"
-    for source in ["README.md", "LICENSES.md", "CONTRIBUTING.md", "PLAN.md", "examples/client.c"]:
+    for source in [
+        "README.md",
+        "LICENSE",
+        "LICENSES.md",
+        "CONTRIBUTING.md",
+        "PLAN.md",
+        "examples/client.c",
+    ]:
         yield Path(source), source
     for folder in ["docs", "examples/live-captions", "integrations/gnome-shell"]:
         for source in sorted(Path(folder).iterdir()):
@@ -76,6 +83,7 @@ if __name__ == "__main__":
                 tar.add(source, arcname=f"subtitle-overlay/{name}", filter=normalize)
         extension = Path(staging) / "subtitle-overlay@nglmercer.shell-extension.zip"
         with zipfile.ZipFile(extension, "w") as package:
+            package.writestr(zipfile.ZipInfo("LICENSE"), Path("LICENSE").read_bytes())
             for name in ("metadata.json", "extension.js"):
                 package.writestr(
                     zipfile.ZipInfo(name),
