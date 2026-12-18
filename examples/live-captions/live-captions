@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Render Fluid Captions speech over the desktop."""
+
+import argparse
+import asyncio
+import contextlib
+import json
+import os
+import re
+import signal
+import sys
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from captions import Captions
+from overlay import Overlay
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+
+from models import DEFAULT_ROOT
+
+
+def options():
+    parser = argparse.ArgumentParser(description=__doc__)
+    audio = parser.add_mutually_exclusive_group()
+    audio.add_argument("--mic", help="PulseAudio or PipeWire-Pulse source name")
+    audio.add_argument("--file", type=Path)
+    service = parser.add_mutually_exclusive_group()
+    service.add_argument("--engine", help="existing loopback ws://HOST:PORT/events")
+    service.add_argument(
+        "--fluid-dir",
+        type=Path,
+        default=Path(
+            os.environ.get("FLUID_DIR", Path.home() / ".local/share/fluid-captions")
+        ),
+    )
+    parser.add_argument("--source")
+    parser.add_argument("--model", choices=["tiny", "small", "base"], default="tiny")
+    parser.add_argument("--models", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument(
+        "--mode", choices=["original", "translation", "bilingual"], default="bilingual"
+    )
+    parser.add_argument(
+        "--backend", choices=["auto", "wayland", "x11", "gnome"], default="auto"
+    )
+    parser.add_argument("--monitor", default="all")
+    parser.add_argument(
+        "--partials", action=argparse.BooleanOptionalAction, default=True
+    )
+    parser.add_argument("--translate-stable-prefix", action="store_true")
+    parser.add_argument("--metrics", action="store_true")
+    parser.add_argument("--font-size", type=float, default=32)
+    parser.add_argument("--margin", type=int, default=48)
+    parser.add_argument("--ttl-ms", type=int, default=5000)
+    args = parser.parse_args()
+    if not 100 <= args.ttl_ms <= 60000:
+        parser.error("TTL must be 100–60000 ms")
+    if args.engine:
+        url = urlsplit(args.engine)
+        if (
+            url.scheme != "ws"
+            or url.hostname not in ("localhost", "127.0.0.1", "::1")
+            or url.path != "/events"
+            or url.username
+            or url.query
+            or url.fragment
+        ):
+            parser.error("expected a loopback WebSocket URL ending in /events")
+    elif not (args.fluid_dir / "packages/engine/src/main.ts").is_file():
+        parser.error("set --fluid-dir to the prepared Fluid Captions engine directory")
+    elif not args.file and not args.mic:
+        args.mic = "default"
+    if not args.source:
+        args.source = (
+            f"overlay-{os.getpid()}"
+            if args.engine and (args.mic or args.file)
+            else "mic"
+        )
+    if not re.fullmatch("[A-Za-z0-9_.-]{1,32}", args.source):
+        parser.error("invalid source")
+    return args
+
+
+async def terminate(process):
+    if process.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            process.terminate()
+        try:
+            await asyncio.wait_for(process.wait(), 3)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+
+
+@contextlib.asynccontextmanager
+async def engine(args):
+    if args.engine:
+        yield args.engine
+        return
+    # A private, ephemeral port avoids changing or taking over another engine.
+    env = os.environ.copy()
+    build = args.fluid_dir.resolve() / "vendor/parakeet.cpp/build"
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(
+        filter(None, [str(build), env.get("LD_LIBRARY_PATH")])
+    )
+    process = await asyncio.create_subprocess_exec(
+        "bun",
+        "packages/engine/src/main.ts",
+        "--port",
+        "0",
+        cwd=args.fluid_dir,
+        env=env,
+        stdout=asyncio.subprocess.PIPE,
+    )
+    try:
+        async with asyncio.timeout(60):
+            while line := await process.stdout.readline():
+                match = re.search(rb"listening on http://127.0.0.1:(\d+)", line)
+                if match:
+                    break
+            else:
+                raise ConnectionError("Fluid engine failed to start")
+        yield f"ws://127.0.0.1:{int(match[1])}/events"
+    finally:
+        await terminate(process)
+
+
+async def capture(args, url):
+    inputs = (
+        ["-re", "-i", str(args.file)] if args.file else ["-f", "pulse", "-i", args.mic]
+    )
+    async with connect(url, proxy=None, close_timeout=2) as audio:
+        ffmpeg = await asyncio.create_subprocess_exec(
+            "ffmpeg",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            *inputs,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-af",
+            "alimiter=limit=1:level=false,asetpts=N/SR/TB",
+            "-f",
+            "f32le",
+            "pipe:1",
+            stdout=asyncio.subprocess.PIPE,
+            limit=32000,
+        )
+        try:
+            while pcm := await ffmpeg.stdout.read(3200):
+                await asyncio.wait_for(audio.send(pcm), 1)
+            if await ffmpeg.wait():
+                raise RuntimeError("ffmpeg capture failed")
+            if not args.file:
+                raise ConnectionError("microphone disconnected")
+            await audio.send(bytes(64000))
+        finally:
+            await terminate(ffmpeg)
+
+
+def health(url):
+    with urllib.request.urlopen(url, timeout=3) as response:
+        if not json.loads(response.read(65536)).get("ok"):
+            raise ConnectionError("engine unhealthy")
+
+
+async def session(args, captions, url):
+    await asyncio.to_thread(
+        health, url.replace("ws://", "http://").removesuffix("events") + "health"
+    )
+    async with connect(
+        url, proxy=None, open_timeout=5, close_timeout=2, max_size=1 << 20
+    ) as stream:
+        hello = json.loads(await asyncio.wait_for(stream.recv(), 5))
+        if hello.get("type") != "hello" or hello.get("version") != 1:
+            raise RuntimeError("expected Fluid protocol v1")
+        captions.multilingual = hello["config"].get("allowedLangs", []) is None
+        if not captions.multilingual:
+            print(
+                "Restricted language configuration, showing originals", file=sys.stderr
+            )
+        captions.reset()
+        feeder = None
+        if args.mic or args.file:
+            if args.source in hello["sources"]:
+                raise RuntimeError("source already in use, choose another --source")
+            feeder = asyncio.create_task(
+                capture(
+                    args, url.removesuffix("events") + "audio?source=" + args.source
+                )
+            )
+        try:
+            while True:
+                captions.overlay.poll()
+                if feeder and feeder.done():
+                    feeder.result()
+                for worker in captions.workers.values():
+                    if worker.task.done():
+                        worker.task.result()
+                try:
+                    raw = await asyncio.wait_for(stream.recv(), 0.25)
+                except TimeoutError:
+                    continue
+                event = json.loads(raw)
+                kind = event.get("type")
+                if kind == "config":
+                    captions.multilingual = (
+                        event["config"].get("allowedLangs", []) is None
+                    )
+                if kind == "segment":
+                    try:
+                        captions.segment(event)
+                    except (KeyError, TypeError, ValueError):
+                        print("Invalid segment", file=sys.stderr)
+                if kind == "source" and event["source"] == args.source:
+                    if event["state"] == "connected":
+                        captions.reset()
+                    elif args.file and feeder:
+                        await feeder
+                        await asyncio.sleep(args.ttl_ms / 1000)
+                        captions.overlay.poll()
+                        return
+                    else:
+                        captions.reset()
+                        if feeder:
+                            raise ConnectionError("source lost")
+                if kind == "status" and event["level"] == "error":
+                    print(event["message"], file=sys.stderr)
+        finally:
+            if feeder:
+                feeder.cancel()
+                await asyncio.gather(feeder, return_exceptions=True)
+
+
+async def main(args):
+    task = asyncio.current_task()
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
+    overlay = Overlay(args)
+    captions = Captions(args, overlay)
+    try:
+        delay = 0.5
+        while True:
+            try:
+                async with engine(args) as url:
+                    await session(args, captions, url)
+                    return
+            except (OSError, WebSocketException, TimeoutError) as error:
+                captions.reset()
+                if args.file:
+                    raise
+                print(
+                    f"Engine disconnected ({error}), retrying in {delay}s",
+                    file=sys.stderr,
+                )
+                await asyncio.sleep(delay)
+                delay = min(10, delay * 2)
+    finally:
+        await captions.close()
+        overlay.close()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main(options()))
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        pass

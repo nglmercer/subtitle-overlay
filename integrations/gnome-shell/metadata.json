@@ -1,0 +1,7 @@
+{
+  "uuid": "subtitle-overlay@nglmercer",
+  "name": "Subtitle Overlay",
+  "description": "Display passive subtitle surfaces from local applications",
+  "shell-version": ["51"],
+  "version": 1
+}

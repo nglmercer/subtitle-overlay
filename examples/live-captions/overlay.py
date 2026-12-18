@@ -1,0 +1,97 @@
+"""Small binding to the installed or local version 1 C ABI."""
+
+import ctypes as c
+import json
+import os
+from pathlib import Path
+
+
+class Config(c.Structure):
+    _fields_ = [("size", c.c_uint32), ("version", c.c_uint32), ("backend", c.c_uint32)]
+
+
+class Overlay:
+    def __init__(self, args):
+        target = Path(__file__).resolve().parents[2] / "target"
+        library = "libsubtitle_overlay_ffi.so"
+        paths = [target / profile / library for profile in ("release", "debug")]
+        paths.insert(0, target.parent / "lib" / library)
+        self.lib = c.CDLL(
+            os.getenv("SUBTITLE_OVERLAY_LIB")
+            or next((p for p in paths if p.exists()), library)
+        )
+        self.handle = c.c_void_p()
+        self.buffer = c.create_string_buffer(65536)
+        config = Config(
+            c.sizeof(Config), 1, ["auto", "x11", "wayland", "gnome"].index(args.backend)
+        )
+        self.check(self.lib.so_create(c.byref(config), c.byref(self.handle)))
+        try:
+            self.send(
+                "set_style",
+                {
+                    "font_size": args.font_size,
+                    "margin": args.margin,
+                    "overflow": "shrink",
+                },
+            )
+            if args.monitor != "all":
+                self.check(
+                    self.lib.so_capabilities(
+                        self.handle, self.buffer, c.c_size_t(len(self.buffer))
+                    )
+                )
+                outputs = json.loads(self.buffer.value)["outputs"]
+                output = next(
+                    (o for o in outputs if args.monitor in (o["id"], o["name"])), None
+                )
+                if not output:
+                    raise ValueError(f"Unknown monitor. Available outputs {outputs}")
+                self.send("set_target", {"id": output["id"]})
+        except Exception:
+            self.close()
+            raise
+
+    def check(self, code):
+        if code < 0:
+            self.lib.so_last_error(self.buffer, c.c_size_t(len(self.buffer)))
+            raise RuntimeError(f"overlay error {code} {self.buffer.value.decode()}")
+
+    def send(self, operation, payload):
+        data = json.dumps(payload, ensure_ascii=False).encode()
+        self.check(
+            getattr(self.lib, "so_" + operation)(
+                self.handle, data, c.c_size_t(len(data))
+            )
+        )
+
+    def display(self, key, text, seconds):
+        millis = max(1, int(seconds * 1000))
+        self.send(
+            "upsert",
+            {
+                "id": key,
+                "text": text,
+                "ttl": {"secs": millis // 1000, "nanos": millis % 1000 * 1000000},
+            },
+        )
+
+    def remove(self, key):
+        data = key.encode()
+        self.check(self.lib.so_remove(self.handle, data, c.c_size_t(len(data))))
+
+    def poll(self):
+        while True:
+            result = self.lib.so_poll_event(
+                self.handle, self.buffer, c.c_size_t(len(self.buffer))
+            )
+            if result == 1:
+                return
+            self.check(result)
+            event = json.loads(self.buffer.value)
+            if event["type"] in {"error", "closed"}:
+                raise RuntimeError(event)
+
+    def close(self):
+        self.lib.so_free(self.handle)
+        self.handle = None

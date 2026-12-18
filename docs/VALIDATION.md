@@ -1,6 +1,6 @@
 # Validation and acceptance
 
-The specifications are unimplemented. Every result below describes a required test, not an observed pass.
+These are acceptance criteria. See the [validation report](RESULTS.md) for observed results.
 
 ## Passive surface tests
 

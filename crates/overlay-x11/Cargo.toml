@@ -1,0 +1,9 @@
+[package]
+name = "overlay-x11"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+overlay-core.workspace = true
+x11rb = { version = "0.13", features = ["render","shape","randr","xfixes"] }

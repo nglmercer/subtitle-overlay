@@ -1,0 +1,13 @@
+[package]
+name = "overlay-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+subtitle-overlay = {path="../subtitle-overlay"}
+serde_json.workspace = true
+
+[lib]
+name = "subtitle_overlay_ffi"
+crate-type = ["cdylib","rlib"]

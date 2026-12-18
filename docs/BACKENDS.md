@@ -20,16 +20,16 @@ Use wayland-client, wayland-protocols and wayland-protocols-wlr. Discover wl_com
 
 ## GNOME Wayland
 
-Plan a separately installed, user-enabled GNOME Shell extension. A local D-Bus interface transports bounded caption data and generations to passive non-reactive/non-focusable Shell actors per monitor. Ensure no input mask, no keyboard focus, no work area reservation, hide on lock/session changes, clear on service loss and extension disable. Use supported shell APIs for the targeted versions and test independently. Reject if extension is absent or incompatible.
+A separately installed, user-enabled GNOME Shell 51 extension receives bounded premultiplied BGRA frames over the session bus. It creates passive non-reactive, non-focusable actors and watches each client connection. Ensure no input mask, no keyboard focus, no work area reservation, hide on lock/session changes, clear on service loss and extension disable. Use supported shell APIs for the targeted versions and test independently. Reject if extension is absent or incompatible.
 
 ## Planned test matrix
 
 | Platform | Method | Status |
 | --- | --- | --- |
 | Plasma X11, XFCE with compositor | X11 ARGB + Shape | Pending |
-| Plasma Wayland, Sway, Hyprland, Niri, COSMIC | Layer Shell when advertised | Pending |
-| GNOME Wayland | Shell extension | Pending |
+| Plasma Wayland, Sway, Hyprland, Niri, COSMIC | Layer Shell when advertised | Sway and virtual KWin exercised, others pending |
+| GNOME Wayland | Shell extension | Headless GNOME 51.2 D-Bus smoke test passed |
 | XWayland | Explicit opt-in, compositor-dependent | Pending |
-| X11 without compositor | Transparency unavailable error | Pending |
+| X11 without compositor | Transparency unavailable error | Passed on Xvfb |
 
 Discovery is authoritative at runtime, since protocol exposure and fullscreen policies differ by changes in compositor and configuration. Capture inclusion and screen sharing depend on compositor capture behavior.

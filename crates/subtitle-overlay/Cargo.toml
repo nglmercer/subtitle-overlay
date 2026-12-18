@@ -1,0 +1,20 @@
+[package]
+name = "subtitle-overlay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+overlay-core.workspace = true
+overlay-text.workspace = true
+overlay-x11 = {path = "../overlay-x11", optional = true}
+overlay-wayland = {path = "../overlay-wayland", optional = true}
+rustix = {version="1", features=["event"]}
+futures-lite = {version="2", optional=true}
+zbus = {version="5", optional=true}
+
+[features]
+default = ["wayland","x11","gnome"]
+wayland = ["dep:overlay-wayland"]
+x11 = ["dep:overlay-x11"]
+gnome = ["dep:zbus","dep:futures-lite"]

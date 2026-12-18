@@ -1,8 +1,11 @@
 # Library API specification
 
-The following API is a design contract subject to compile-time validation during implementation.
+The workspace exposes the following API through the subtitle-overlay crate.
 
 ```rust
+use subtitle_overlay::{Caption, CaptionStyle, OutputTarget, Overlay, BackendPreference, Placement};
+use std::time::Duration;
+
 let overlay = Overlay::builder()
     .backend(BackendPreference::Auto)
     .target(OutputTarget::All)
@@ -36,12 +39,20 @@ overlay.close()?;
 | subscribe | Receive readiness, output changes, presentation errors and disconnect |
 | close | Idempotent shutdown; later updates return Closed |
 
-Upsert is atomic for a caption, including a bilingual block. A successful submit acknowledges command acceptance; presentation confirmation is a separate event. On expiry, the renderer clears the relevant pixels even when the host sends no further updates. Explicit hide and clear are distinct operations. Validate finite sizes, opacity/color ranges, limits, UTF-8, and output existence. Reject invalid input with structured typed errors: BackendUnavailable, MissingProtocol, TransparencyUnavailable, OutputUnavailable, InvalidCaption, ResourceLimit, Busy, Closed, NativeFailure.
+Upsert is atomic for a caption, including a bilingual block. A successful submit acknowledges command acceptance; the Submitted event reports a backend submission attempt. It does not measure scanout. Events are best-effort with a 64-entry buffer per subscriber. On expiry, the renderer clears the relevant pixels even when the host sends no further updates. Explicit hide and clear are distinct operations. Validate finite sizes, opacity/color ranges, limits, UTF-8, and output existence. Reject invalid input with structured typed errors: BackendUnavailable, MissingProtocol, TransparencyUnavailable, OutputUnavailable, InvalidCaption, ResourceLimit, Busy, Closed, NativeFailure.
 
-Text defaults to centered bottom placement, two to four wrapped lines, white foreground with dark outline and a fully transparent canvas. Expose configurable safe margins and line overflow behavior (wrap, ellipsize or shrink within minimum size). Spans identify grapheme-safe or validated UTF-8 boundaries and optional style. Text is literal. No markup execution.
+Text defaults to centered bottom placement, two to four wrapped lines, white foreground with dark outline and a fully transparent canvas. Use configurable margins, Wrap or Shrink with min_font_size. Both modes cap the rendered lines. Ellipsis remains a future overflow option. Spans identify grapheme-safe or validated UTF-8 boundaries and optional style. Text is literal. No markup execution.
 
-## C ABI (planned v1)
+## C ABI v1
 
-Build a cdylib and install subtitle_overlay.h. Use opaque handles, fixed-width integer enums and size/version fields for extensible structs. Use pointer+length UTF-8 strings copied during calls, with a documented null-pointer policy. Return integer results and a caller-buffer error-message accessor. Provide create, upsert, remove, clear, hide, show, set_style, set_target, poll_event, capabilities, close and free operations. Provide destructor even after error. No Rust panic may cross the ABI. Define callback threading and data ownership explicitly; callers may opt into polling instead. C tests must compile against installed headers and exercise repeated create/free and invalid inputs.
+See [the header](../include/subtitle_overlay.h) and [C client](../examples/client.c). The handle owns a Rust session. Serialize calls on each handle. Inputs are copied synchronously. Call so_close to join the renderer, then so_free once. Errors are thread-local. Retrieve them with so_last_error. The API uses polling and runs no client callbacks.
+
+The data arguments to so_upsert, so_set_style and so_set_target are UTF-8 JSON. The removal argument is a plain UTF-8 ID. The following example is an upsert request.
+
+```json
+{"id":"current","text":"Hello","placement":"bottom_center","ttl":{"secs":3,"nanos":0},"spans":[{"start":0,"end":5,"color":4294967295}]}
+```
+
+Positions are top_center, center and bottom_center. Span offsets are byte indices. Colors are unsigned 32-bit ARGB integers. Style fields use the Rust names and omitted fields use defaults. A target is `"all"`, `"primary"` when advertised or `{"id":"55"}` using the current capabilities response. Limits are 16 active IDs, 128 bytes per ID, 16 KiB of text, 256 spans, 24 hours TTL, 4,194,304 pixels per caption and 64 MiB of frame data per submission. Invalid geometry and backend failures are reported through events.
 
 Optional language bindings can call the C ABI or use a thin IPC adapter in the example. The ABI does not depend on ASR, audio, Python or OBS.
