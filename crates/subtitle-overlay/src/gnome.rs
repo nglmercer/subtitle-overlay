@@ -95,12 +95,12 @@ impl Backend for Gnome {
                 .find(|o| o.id == f.output)
                 .ok_or(Error::OutputUnavailable)?;
             let (w, h) = f.logical_size();
-            let x = output.x + (output.width - w) as i32 / 2;
+            let x = output.x + output.width.saturating_sub(w) as i32 / 2;
             let y = output.y
                 + match f.placement {
                     Placement::BottomCenter => output.height.saturating_sub(h + f.margin),
                     Placement::TopCenter => f.margin,
-                    Placement::Center => (output.height - h) / 2,
+                    Placement::Center => output.height.saturating_sub(h) / 2,
                 } as i32;
             batch.push((x, y, w, h, f.width, f.height, &f.pixels));
         }

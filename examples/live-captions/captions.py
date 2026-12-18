@@ -218,7 +218,12 @@ class Captions:
             if self.args.mode == "translation"
             else row["text"] + "\n" + translated
         )
-        self.overlay.display(reply["key"], text, remaining)
+        self.overlay.display(
+            reply["key"],
+            text,
+            remaining,
+            translated_at=len(text.encode()) - len(translated.encode()),
+        )
         if self.args.metrics:
             print(
                 json.dumps(

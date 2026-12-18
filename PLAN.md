@@ -11,6 +11,7 @@ Implementation is underway across all phases. [Validation results](docs/RESULTS.
 | 4 | Public API, timing, multi-monitor, C ABI | Rust and C example clients, clean shutdown and failure tests |
 | 5 | Fluid Captions adapter and microphone example | Real live partial/final transcript with other supported languages preserved |
 | 6 | Translation workers and bilingual presentation | Both ES/EN directions verified with downloaded models, unknown/other-language cases untouched |
+| 6a | Optional Linux Qt desktop settings, tray and TOML profile | Save and reload, preview without audio, tray recovery and explicit start/stop on X11 and Wayland |
 | 7 | Integration and optimization | Measured end-to-end latency, GPU/CPU contention, source reconnect, full screen and accessibility validation |
 | 8 | GNOME integration | Shell extension tested for each supported shell version, passive input verified |
 | 9 | Packaging and release | Reproducible builds, API docs, license review, release artifacts and compatibility matrix |

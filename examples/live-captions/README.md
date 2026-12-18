@@ -2,6 +2,12 @@
 
 A standalone Linux application that reads a microphone, transcribes with Fluid Speech Pro, identifies languages, translates Spanish to English or English to Spanish, and renders live captions using the native overlay library. All inference is local after installation. OBS is optional.
 
+## Linux desktop controls
+
+See the [illustrated guide in Spanish](../../docs/DESKTOP.md). For the GUI, install `requirements-gui.txt` in place of `requirements.txt` in the setup below. Launch with `.venv/bin/python examples/live-captions/live-captions-gui`. The tray can open settings, preview text, start or stop capture, and exit. Use **Salir** to stop and quit when the tray is available. Closing the settings window keeps a tray session running.
+
+The GUI saves [TOML preferences](config.example.toml) under `$XDG_CONFIG_HOME/subtitle-overlay/config.toml`, typically `~/.config/subtitle-overlay/config.toml`. Use `--config PATH` with either entry point to select a profile. Explicit CLI options override that profile for one invocation. Use `--no-config` on the CLI to skip it. External connections, input files and capture activation are session-only.
+
 ## Setup from a source checkout
 
 Use Python 3.11 or newer, FFmpeg with PulseAudio support for microphone input, and a working native overlay backend. The managed engine requires Bun and Fluid Captions. For an existing engine, skip its local build and use `--engine`.
@@ -44,7 +50,7 @@ Start with the default microphone and select the monitor and display mode. In bi
 | French | Bonjour, tout le monde. | omitted |
 | Unknown or ambiguous | Transcript as received | omitted |
 
-Examples are illustrative, not model outputs. No keyboard/mouse interaction occurs on the overlay. Controls are in a separate CLI or future control application.
+Examples are illustrative, not model outputs. No keyboard/mouse interaction occurs on the overlay. Controls are in the CLI and the separate Qt settings window.
 
 ## Pipeline
 
@@ -79,7 +85,7 @@ Fluid Speech Pro internally recognizes language to transcribe but does not expor
 | reliable EN | EN → ES |
 | reliable other | original only |
 | und, short ambiguous, conflicting evidence, or unreliable | original only |
-| mixed, all spans reliable | translate eligible contiguous ES/EN spans independently; preserve other spans verbatim |
+| mixed, all spans reliable | original only with protocol v1. Per-span translation needs additional evidence |
 | mixed with uncertain boundaries | original only for unsafe spans or entire segment |
 
 For mixed output label each translated span with its destination language if necessary; keep the original row intact. A Spanish target row and an English target row may contain different spans depending on source direction; default mixed display shows the translated/preserved sequence in spoken order. Translation requires real validated test cases for mixed sentences and should initially be disabled for mixed segments until reliable span confidence is available.

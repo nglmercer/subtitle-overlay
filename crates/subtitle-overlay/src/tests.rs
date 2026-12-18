@@ -1,5 +1,4 @@
 use super::*;
-use overlay_core::Frame;
 use std::os::fd::BorrowedFd;
 use std::time::Duration;
 
@@ -25,6 +24,30 @@ impl Backend for Mock {
             .send(frames.iter().map(|f| f.id.clone()).collect())
             .map_err(native)
     }
+}
+
+#[test]
+fn center_stacks_newest_below_previous() {
+    let frame = |height, placement| Frame {
+        output: "1".into(),
+        id: "test".into(),
+        width: 100,
+        height,
+        scale: 2.0,
+        pixels: vec![],
+        margin: 8,
+        placement,
+    };
+    let mut frames = [
+        frame(80, Placement::Center),
+        frame(60, Placement::BottomCenter),
+        frame(120, Placement::Center),
+    ];
+    center_stack(&mut frames, 600, 108);
+    assert_eq!(frames[2].margin, 248);
+    assert_eq!(frames[0].margin, 312);
+    assert_eq!(frames[1].margin, 8);
+    assert_eq!(frames[1].placement, Placement::BottomCenter);
 }
 
 #[test]

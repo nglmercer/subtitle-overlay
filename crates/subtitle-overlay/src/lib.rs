@@ -1,5 +1,25 @@
-#![doc = "Passive Linux desktop captions. See Overlay::builder for configuration."]
-use overlay_core::{native, Backend};
+//! Passive captions on composited X11, Wayland Layer Shell and GNOME Shell.
+//!
+//! The renderer owns its display connection. No GUI toolkit, keyboard listener
+//! or audio runtime is required. Clones of [`Overlay`] share one session.
+//!
+//! ```no_run
+//! use std::time::Duration;
+//! use subtitle_overlay::{Caption, Overlay, Result};
+//!
+//! fn main() -> Result<()> {
+//!     let overlay = Overlay::new()?;
+//!     let ttl = Duration::from_secs(3);
+//!     overlay.upsert(Caption::new("speech", "¡Hola!").ttl(ttl))?;
+//!     std::thread::sleep(ttl);
+//!     overlay.close()
+//! }
+//! ```
+//!
+//! Updates may coalesce. A successful call accepts the command and a later
+//! [`Event::Submitted`] reports submission, which may precede scanout.
+//! Subscribe before the first update to monitor failures.
+use overlay_core::{native, Backend, Frame};
 pub use overlay_core::{
     Alignment, Caption, CaptionId, CaptionStyle, Error, OutputInfo, OutputTarget, Overflow,
     Placement, Result, Span,
@@ -21,6 +41,7 @@ mod gnome;
 mod tests;
 
 #[derive(Clone, Copy, Debug, Default)]
+/// Auto uses the session type. An explicit backend disables fallback.
 pub enum BackendPreference {
     #[default]
     Auto,
@@ -29,19 +50,23 @@ pub enum BackendPreference {
     Gnome,
 }
 #[derive(Clone, Debug)]
+/// Best-effort events delivered by [`Overlay::subscribe`].
 pub enum Event {
     Ready,
     OutputsChanged,
+    /// Current revision. Reconfiguration can submit the same revision again.
     Submitted(u64),
     Failed(Error),
     Closed,
 }
 #[derive(Clone, Debug)]
+/// Snapshot of the selected backend and its current logical outputs.
 pub struct Capabilities {
     pub backend: &'static str,
     pub outputs: Vec<OutputInfo>,
 }
 #[derive(Default)]
+/// Session defaults. Use [`OverlayBuilder::build`] to establish a connection.
 pub struct OverlayBuilder {
     backend: BackendPreference,
     target: OutputTarget,
@@ -60,6 +85,7 @@ impl OverlayBuilder {
         self.style = s;
         self
     }
+    /// Validate style, connect to the display and check the initial output target.
     pub fn build(self) -> Result<Overlay> {
         let b = self.backend;
         self.start(move || connect(b))
@@ -97,7 +123,8 @@ impl OverlayBuilder {
                     let mut renderer = Renderer::default();
                     send.send(backend.name()).map_err(native)?;
                     run(&mut *backend, &mut renderer, &shared, read)
-                })).unwrap_or_else(|_|Err(native("renderer panic")));
+                }))
+                .unwrap_or_else(|_| Err(native("renderer panic")));
                 let mut state = shared.lock().unwrap();
                 state.closed = true;
                 if let Err(e) = &result {
@@ -228,6 +255,7 @@ impl Overlay {
     pub fn builder() -> OverlayBuilder {
         OverlayBuilder::default()
     }
+    /// Use automatic backend selection and all connected outputs.
     pub fn new() -> Result<Self> {
         Self::builder().build()
     }
@@ -240,6 +268,7 @@ impl Overlay {
         s.version += 1;
         self.inner.signal()
     }
+    /// Output IDs are scoped to this connection. Refresh after output changes.
     pub fn outputs(&self) -> Vec<OutputInfo> {
         self.inner.state.lock().unwrap().outputs.clone()
     }
@@ -249,6 +278,7 @@ impl Overlay {
             outputs: self.outputs(),
         }
     }
+    /// Receive up to 64 queued events. Drain promptly as excess events can be dropped.
     pub fn subscribe(&self) -> Receiver<Event> {
         let (tx, rx) = mpsc::sync_channel(64);
         let mut s = self.inner.state.lock().unwrap();
@@ -277,30 +307,35 @@ impl Overlay {
             Ok(())
         })
     }
+    /// Remove a caption by ID. A missing ID is a successful no-op.
     pub fn remove(&self, id: &str) -> Result<()> {
         self.change(|s| {
             s.captions.retain(|c| c.caption.id != id);
             Ok(())
         })
     }
+    /// Delete all current captions, including hidden ones.
     pub fn clear(&self) -> Result<()> {
         self.change(|s| {
             s.captions.clear();
             Ok(())
         })
     }
+    /// Withdraw all surfaces while keeping caption state and running TTLs.
     pub fn hide(&self) -> Result<()> {
         self.change(|s| {
             s.hidden = true;
             Ok(())
         })
     }
+    /// Resume presentation of unexpired captions.
     pub fn show(&self) -> Result<()> {
         self.change(|s| {
             s.hidden = false;
             Ok(())
         })
     }
+    /// Replace defaults for captions without an explicit style override.
     pub fn set_style(&self, style: CaptionStyle) -> Result<()> {
         style.validate()?;
         self.change(|s| {
@@ -308,6 +343,7 @@ impl Overlay {
             Ok(())
         })
     }
+    /// Retarget all current captions. An unavailable output leaves the old target intact.
     pub fn set_target(&self, target: OutputTarget) -> Result<()> {
         self.change(|s| {
             s.check_target(&target)?;
@@ -315,10 +351,27 @@ impl Overlay {
             Ok(())
         })
     }
+    /// Close the shared session and join its renderer. Safe to call repeatedly.
     pub fn close(&self) -> Result<()> {
         self.inner.close()
     }
 }
+// A centered layer has no margin anchor on Wayland. Resolve the stack as
+// top offsets shared by every backend, with the newest caption at the bottom.
+fn center_stack(frames: &mut [Frame], height: u32, extent: u32) {
+    let block = extent.saturating_sub(4);
+    let mut top = height.saturating_sub(block) / 2;
+    for frame in frames
+        .iter_mut()
+        .rev()
+        .filter(|frame| frame.placement == Placement::Center)
+    {
+        frame.placement = Placement::TopCenter;
+        frame.margin = top;
+        top += frame.logical_size().1 + 4;
+    }
+}
+
 fn run(
     backend: &mut dyn Backend,
     renderer: &mut Renderer,
@@ -348,6 +401,7 @@ fn run(
             let mut frames = vec![];
             let mut bytes = 0;
             for output in backend.outputs().iter().filter(|o| o.matches(&target)) {
+                let first = frames.len();
                 let mut offsets = [0; 3];
                 for entry in entries.iter().rev() {
                     let offset = &mut offsets[entry.caption.placement as usize];
@@ -360,6 +414,11 @@ fn run(
                         frames.push(frame);
                     }
                 }
+                center_stack(
+                    &mut frames[first..],
+                    output.height,
+                    offsets[Placement::Center as usize],
+                );
             }
             backend.present(&frames)?;
             shared.lock().unwrap().notify(Event::Submitted(version));

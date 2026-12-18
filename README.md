@@ -4,6 +4,23 @@ A native Linux text-overlay library for X11 and Wayland, with an advanced exampl
 
 The Rust workspace includes X11 and Wayland backends, a C shared library, a GNOME Shell 51 extension and a live caption client. See [validation results](docs/RESULTS.md) for tested configurations and release gates.
 
+## Desktop app for Linux
+
+[Guía en español](docs/DESKTOP.md) · [Example configuration](examples/live-captions/config.example.toml)
+
+The optional Qt 6 app includes a Linux tray menu, a microphone selector, a live type sample, a native desktop preview and saved settings. Opening the window leaves the microphone off. After building the library, install the GUI dependencies and launch it from the project root.
+
+```sh
+cargo build --locked --release -p overlay-ffi
+python3 -m venv .venv
+.venv/bin/pip install -r examples/live-captions/requirements-gui.txt
+.venv/bin/python examples/live-captions/live-captions-gui
+```
+
+![Linux desktop controls](docs/desktop.png)
+
+Use **Vista previa** to test the desktop overlay. Follow the [speech engine setup](examples/live-captions/README.md) before starting the microphone. **Guardar** writes the preferences used by the desktop app and CLI. The overlay library has no Qt dependency.
+
 ## Run the overlay
 
 Use a recent stable Rust toolchain and fonts for the languages you intend to display. On X11 enable a compositor. On Wayland use a compositor exposing Layer Shell or install the [GNOME extension](integrations/gnome-shell/README.md).

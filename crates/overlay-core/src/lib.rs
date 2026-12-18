@@ -38,6 +38,7 @@ pub enum OutputTarget {
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+/// Logical geometry, device scale and connection-local monitor identity.
 pub struct OutputInfo {
     pub id: String,
     pub name: String,
@@ -145,6 +146,8 @@ impl CaptionStyle {
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+/// A color override for a nonempty, half-open UTF-8 byte range.
+/// Spans must be sorted by start offset and must not overlap.
 pub struct Span {
     pub start: usize,
     pub end: usize,
@@ -153,6 +156,7 @@ pub struct Span {
 pub type CaptionId = String;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+/// A complete replacement for one ID, with optional style and expiration.
 pub struct Caption {
     pub id: CaptionId,
     pub text: String,

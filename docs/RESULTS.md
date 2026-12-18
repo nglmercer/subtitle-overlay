@@ -1,6 +1,6 @@
 # Validation report
 
-Recorded on CachyOS x86-64, AMD BC-250 with RADV, Rust 1.100.1, Python 3.14.10. These checks use isolated desktops. The release gates in [VALIDATION.md](VALIDATION.md) include additional hardware and human evaluation.
+Recorded on CachyOS x86-64, AMD BC-250 with RADV, Rust 1.100.1, Python 3.14.10. Desktop automation uses isolated displays. A separate microphone smoke test ran on the host after consent. The release gates in [VALIDATION.md](VALIDATION.md) include additional hardware and human evaluation.
 
 | Check | Observed result |
 | --- | --- |
@@ -10,15 +10,33 @@ Recorded on CachyOS x86-64, AMD BC-250 with RADV, Rust 1.100.1, Python 3.14.10. 
 | Xvfb without compositor | Opening failed with TransparencyUnavailable |
 | Sway 1.12 | Two headless monitors at different scales displayed the text. Nested Sway delivered pointer, drag, scroll and keyboard events to the fullscreen GTK receiver |
 | Output changes | Sway scale changes through 100/125/150/200%, rotation, disable/enable and 1,000 updates passed |
-| KWin virtual | Timed example, C client initialization, invalid UTF-8 rejection, clear and close passed |
-| GNOME Shell 51.2 | Headless session with an isolated bus loaded the extension. Explicit and automatic client selection, output query and pixel updates succeeded |
-| Translation | Six v3 INT8 exports verified against local checksums and exercised with directional test phrases. Tiny also downloaded from the pinned Hub revisions |
+| KWin virtual | Timed example, C client initialization, invalid UTF-8 rejection, clear and close passed. A fullscreen GTK application received virtual pointer presses, drag, scroll, key and touch while the overlay was active, with no focus loss |
+| Qt 6.12.1 | XCB on composited Xvfb and native Wayland on Sway passed preference persistence, preview, a second launch, application exit, StatusNotifierItem registration against a test panel, XEmbed icon docking on X11, tray actions, panel loss and window recovery. Both ran a private PulseAudio fixture and released the source on stop. The host Plasma Wayland watcher registered the app and exposed its four menu actions. The native monitor query succeeded |
+| Live microphone | A consented 20-second session on KDE Wayland received Spanish and English final segments and an ES → EN translation. Only aggregate language and timing information was retained |
+| GNOME Shell 51.2 | Headless session with an isolated bus loaded the extension. Explicit and automatic client selection, output query and pixel updates succeeded. A separate GTK receiver kept focus and received simulated button, drag, wheel and keyboard events via the test compositor |
+| Translation | Six v3 INT8 exports verified against local checksums and exercised with directional test phrases. Tiny also downloaded from the pinned Hub revisions. Both directions of all three presets matched the upstream wrapper on the parity fixture with beam widths 1 and 2 |
 | Speech | Synthetic Spanish, English and French WAV replayed through Fluid Speech Pro on Vulkan and the native Sway overlay. Also passed through a private PulseAudio monitor and the X11 client. Final routes were ES → EN, EN → ES and original only |
 | Performance | Short X11 run of 93 updates, p95 2.56 ms to submission and about 20 MiB RSS including Python. This measures command submission through the client event, excluding compositor scanout |
+
+## Timing
+
+Synthetic Spanish, English and French speech was streamed to a managed Fluid engine over loopback in 50 ms blocks paced by the monotonic clock. The engine used Vulkan and the two warm Tiny INT8 workers used two CPU threads each. Sway used two virtual outputs at 100% and 125%. Speech boundaries are estimated at −35 dB with gaps over 900 ms. Render time includes up to roughly 3 ms of polling. The endpoint is the Rust submission event. Display scanout, physical capture and device buffering are outside this benchmark.
+
+| Metric | Initial p95, 1000 ms interval | Selected p95, 600 ms interval | 600 ms with concurrent ASR |
+| --- | ---: | ---: | ---: |
+| Speech start to first partial | 2114.1 ms | 739.0 ms | 855.1 ms |
+| End of speech to final | 650.3 ms | 668.2 ms | 714.5 ms |
+| Final to translated update, including queue | 150.2 ms | 141.2 ms | 150.7 ms |
+| Translated update to submission | 8.6 ms | 8.8 ms | 9.7 ms |
+| End of speech to bilingual submission | 798.4 ms | 803.7 ms | 853.5 ms |
+
+The first run repeated a three-phrase WAV 10 times and the second 11 times. The third ran 3 repeats with a second Vulkan engine evaluating labelled recordings for most of the trial and another microphone simulation overlapping part of it. With only six bilingual submissions its nearest-rank p95 is the maximum. Every Spanish and English final produced its expected direction, and all French finals remained original. Median first partial and bilingual submission times at 600 ms in the second run were 662.4 and 726.5 ms. The selected default favors faster initial feedback at the cost of more frequent ASR work. These repeated synthetic phrases provide a regression check. Real conversations may behave differently.
 
 ## Speech calibration
 
 The first batch used six clips each from ten languages in the Fluid Captions spike manifest. It included MINDS-14 and Multilingual LibriSpeech rows 20–25. The longest final in each clip matched its language on all 60 clips. Across 140 final segments the initial rule routed 25 of 26 ES/EN segments correctly and misrouted one five-word Dutch fragment as English. The stricter short-phrase gate also skips a five-word Spanish fragment in that batch. Normalized word and character edits totalled 181/1802 and 365/9987.
+
+On an independent set of 60 clips (rows 60–65 from the same ten languages), the longest final matched the expected language in 60/60 clips. The updated rule made 23 correct translation decisions in 31 ES/EN segments, withheld eight and made zero requests in 110 other-language segments. Observed routing precision was 23/23 and coverage was 74.2% of ES/EN segments. Normalized word error rate was 183/1641 (11.2%) and character error rate was 426/9288 (4.6%). The samples cover English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Czech. These are transcription and routing results. Translation quality needs separate evaluation.
 
 ## Reproduction
 
@@ -33,10 +51,42 @@ python3 tests/desktop.py sway python3 tests/soak.py 3600
 .venv/bin/python -m unittest discover examples/live-captions
 ```
 
-The GNOME harness uses bubblewrap and a local GNOME Shell 51 installation tree at `target/gnome/usr`. It mounts that tree over the system files in a temporary namespace. Run `python3 tests/gnome.py`. The test bus also acts as a stand-in for system services. Unavailable portal, calendar and account services emitted warnings. The test covers the Shell extension API.
+Run the desktop tests with the GUI requirements installed. The test watcher uses the system Python with dbus-python and PyGObject on a private bus. Repeat with `sway` instead of `x11`.
 
-For microphone-path testing, generate a mono WAV with Spanish, English and French utterances separated by 1.5 seconds of silence. Use `python3 tests/desktop.py x11 .venv/bin/python tests/voice.py AUDIO.wav`. The test uses a private PulseAudio daemon with a synthetic sink. Use `tests/evaluate.py` with a directory containing the Fluid spike manifest and the path to an installed engine to measure transcript errors and routing.
+```sh
+python3 tests/desktop.py x11 dbus-run-session -- .venv/bin/python tests/gui.py
+python3 tests/desktop.py x11 dbus-run-session -- .venv/bin/python tests/launcher.py
+python3 tests/desktop.py x11 dbus-run-session -- .venv/bin/python tests/voice.py AUDIO.wav --gui
+```
+
+To check X11 tray docking without a D-Bus watcher, run the following on an isolated display.
+
+```sh
+cc tests/xembed.c -lX11 -o target/xembed
+python3 tests/desktop.py x11 dbus-run-session -- .venv/bin/python tests/xembed.py
+```
+
+For KWin, set `FAKE_INPUT_XML` to the path of `fake-input.xml` from plasma-wayland-protocols. This isolated test creates a virtual seat in the test compositor. It does not use the host's input devices.
+
+```sh
+wayland-scanner client-header "$FAKE_INPUT_XML" target/fake.h
+wayland-scanner private-code "$FAKE_INPUT_XML" target/protocol.c
+cc -Itarget tests/kwin-input.c target/protocol.c -lwayland-client -o target/kwin-input
+python3 tests/desktop.py kwin python3 tests/passive.py
+```
+
+The GNOME harness uses bubblewrap and a local GNOME Shell 51 installation tree at `target/gnome/usr`. It mounts that tree over the system files in a temporary namespace. Run `python3 tests/gnome.py`. The test bus also acts as a stand-in for system services. Unavailable portal, calendar and account services emitted warnings. The test covers the Shell extension API and the private Mutter remote desktop session.
+
+For a fresh regression fixture, install espeak-ng and FFmpeg. Generate a 16 kHz mono WAV with Spanish, English and French utterances separated by 1.5 seconds of silence. The phrases are illustrative and need not produce identical numbers across ASR or synthesizer versions.
+
+```sh
+python3 tests/fixture.py
+python3 tests/desktop.py sway .venv/bin/python tests/latency.py target/fixture.wav --repeat 10 --partial-ms 600
+python3 tests/desktop.py x11 .venv/bin/python tests/voice.py target/fixture.wav
+```
+
+The microphone-path test uses a private PulseAudio daemon with a synthetic sink. Use `tests/evaluate.py` with a directory containing the Fluid spike manifest and the path to an installed engine to measure transcript errors and routing.
 
 ## Remaining verification
 
-Physical microphone speech, touch and tablet input, additional desktops and window managers, real lock transitions and shared GPU workloads need validation. Human translation review and hardware-specific presentation latency measurements are pending. The sample results describe the tested inputs and configurations.
+Physical touch and tablet input, additional desktops and window managers, real lock transitions and sustained GPU contention need validation. Human translation review and hardware-specific presentation latency measurements are pending. The sample results describe the tested inputs and configurations.

@@ -49,7 +49,9 @@ try:
             raise RuntimeError("private PulseAudio failed")
         time.sleep(0.05)
     app = sp.Popen(
-        [
+        [sys.executable, "tests/gui_audio.py"]
+        if "--gui" in sys.argv
+        else [
             sys.executable,
             "examples/live-captions/live-captions",
             "--mic",
@@ -73,9 +75,20 @@ try:
             ["paplay", "-d", "fixture", sys.argv[1]], env=env, check=True, timeout=40
         )
         time.sleep(3)
+        if "--gui" in sys.argv:
+            (runtime / "played").touch()
+            assert app.wait(15) == 0
     finally:
-        app.terminate()
+        if app.poll() is None:
+            app.terminate()
         stdout = app.communicate(timeout=10)[0]
+    if "--gui" in sys.argv:
+        print(stdout)
+        assert "PASS GUI" in stdout
+        assert not sp.check_output(
+            ["pactl", "list", "short", "source-outputs"], env=env
+        )
+        sys.exit(0)
     results = [json.loads(line) for line in stdout.splitlines()]
     finals = [e.get("route") for e in results if e.get("state") == "final"]
     jobs = [e["direction"] for e in results if "direction" in e]

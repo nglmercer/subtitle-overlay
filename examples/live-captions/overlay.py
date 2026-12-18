@@ -12,6 +12,10 @@ class Config(c.Structure):
 
 class Overlay:
     def __init__(self, args):
+        self.placement = getattr(args, "placement", "bottom_center")
+        self.translation_color = int(
+            "ff" + getattr(args, "translation_color", "#91e7ff")[1:], 16
+        )
         target = Path(__file__).resolve().parents[2] / "target"
         library = "libsubtitle_overlay_ffi.so"
         paths = [target / profile / library for profile in ("release", "debug")]
@@ -33,15 +37,18 @@ class Overlay:
                     "font_size": args.font_size,
                     "margin": args.margin,
                     "overflow": "shrink",
+                    "foreground": int(
+                        "ff" + getattr(args, "foreground", "#ffffff")[1:], 16
+                    ),
+                    **{
+                        key: getattr(args, key)
+                        for key in ("family", "outline_width", "max_width", "max_lines")
+                        if hasattr(args, key)
+                    },
                 },
             )
             if args.monitor != "all":
-                self.check(
-                    self.lib.so_capabilities(
-                        self.handle, self.buffer, c.c_size_t(len(self.buffer))
-                    )
-                )
-                outputs = json.loads(self.buffer.value)["outputs"]
+                outputs = self.outputs()
                 output = next(
                     (o for o in outputs if args.monitor in (o["id"], o["name"])), None
                 )
@@ -51,6 +58,14 @@ class Overlay:
         except Exception:
             self.close()
             raise
+
+    def outputs(self):
+        self.check(
+            self.lib.so_capabilities(
+                self.handle, self.buffer, c.c_size_t(len(self.buffer))
+            )
+        )
+        return json.loads(self.buffer.value)["outputs"]
 
     def check(self, code):
         if code < 0:
@@ -65,13 +80,24 @@ class Overlay:
             )
         )
 
-    def display(self, key, text, seconds):
+    def display(self, key, text, seconds, translated_at=None):
+        spans = []
+        if translated_at is not None:
+            spans = [
+                {
+                    "start": translated_at,
+                    "end": len(text.encode()),
+                    "color": self.translation_color,
+                }
+            ]
         millis = max(1, int(seconds * 1000))
         self.send(
             "upsert",
             {
                 "id": key,
                 "text": text,
+                "placement": self.placement,
+                "spans": spans,
                 "ttl": {"secs": millis // 1000, "nanos": millis % 1000 * 1000000},
             },
         )

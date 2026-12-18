@@ -15,47 +15,25 @@ from urllib.parse import urlsplit
 
 from captions import Captions
 from overlay import Overlay
+from settings import add_preferences, apply_preferences
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
-
-from models import DEFAULT_ROOT
 
 
 def options():
     parser = argparse.ArgumentParser(description=__doc__)
     audio = parser.add_mutually_exclusive_group()
-    audio.add_argument("--mic", help="PulseAudio or PipeWire-Pulse source name")
+    add_preferences(parser, audio)
     audio.add_argument("--file", type=Path)
     service = parser.add_mutually_exclusive_group()
     service.add_argument("--engine", help="existing loopback ws://HOST:PORT/events")
-    service.add_argument(
-        "--fluid-dir",
-        type=Path,
-        default=Path(
-            os.environ.get("FLUID_DIR", Path.home() / ".local/share/fluid-captions")
-        ),
-    )
     parser.add_argument("--source")
-    parser.add_argument("--model", choices=["tiny", "small", "base"], default="tiny")
-    parser.add_argument("--models", type=Path, default=DEFAULT_ROOT)
-    parser.add_argument(
-        "--mode", choices=["original", "translation", "bilingual"], default="bilingual"
-    )
-    parser.add_argument(
-        "--backend", choices=["auto", "wayland", "x11", "gnome"], default="auto"
-    )
-    parser.add_argument("--monitor", default="all")
-    parser.add_argument(
-        "--partials", action=argparse.BooleanOptionalAction, default=True
-    )
-    parser.add_argument("--translate-stable-prefix", action="store_true")
     parser.add_argument("--metrics", action="store_true")
-    parser.add_argument("--font-size", type=float, default=32)
-    parser.add_argument("--margin", type=int, default=48)
-    parser.add_argument("--ttl-ms", type=int, default=5000)
     args = parser.parse_args()
-    if not 100 <= args.ttl_ms <= 60000:
-        parser.error("TTL must be 100–60000 ms")
+    try:
+        apply_preferences(args)
+    except (OSError, ValueError, OverflowError) as error:
+        parser.error(str(error))
     if args.engine:
         url = urlsplit(args.engine)
         if (
@@ -69,8 +47,6 @@ def options():
             parser.error("expected a loopback WebSocket URL ending in /events")
     elif not (args.fluid_dir / "packages/engine/src/main.ts").is_file():
         parser.error("set --fluid-dir to the prepared Fluid Captions engine directory")
-    elif not args.file and not args.mic:
-        args.mic = "default"
     if not args.source:
         args.source = (
             f"overlay-{os.getpid()}"
@@ -109,6 +85,8 @@ async def engine(args):
         "packages/engine/src/main.ts",
         "--port",
         "0",
+        "--partial-ms",
+        str(getattr(args, "partial_ms", 600)),
         cwd=args.fluid_dir,
         env=env,
         stdout=asyncio.subprocess.PIPE,
@@ -121,7 +99,17 @@ async def engine(args):
                     break
             else:
                 raise ConnectionError("Fluid engine failed to start")
-        yield f"ws://127.0.0.1:{int(match[1])}/events"
+
+        async def drain_output():
+            while await process.stdout.read(65536):
+                pass
+
+        drain = asyncio.create_task(drain_output())
+        try:
+            yield f"ws://127.0.0.1:{int(match[1])}/events"
+        finally:
+            drain.cancel()
+            await asyncio.gather(drain, return_exceptions=True)
     finally:
         await terminate(process)
 
@@ -151,7 +139,12 @@ async def capture(args, url):
             limit=32000,
         )
         try:
+            started = False
             while pcm := await ffmpeg.stdout.read(3200):
+                if not started:
+                    started = True
+                    if os.getenv("SUBTITLE_GUI"):
+                        print("audio-ready", flush=True)
                 await asyncio.wait_for(audio.send(pcm), 1)
             if await ffmpeg.wait():
                 raise RuntimeError("ffmpeg capture failed")
@@ -252,6 +245,8 @@ async def main(args):
                 captions.reset()
                 if args.file:
                     raise
+                if os.getenv("SUBTITLE_GUI"):
+                    print("reconnecting", flush=True)
                 print(
                     f"Engine disconnected ({error}), retrying in {delay}s",
                     file=sys.stderr,

@@ -58,9 +58,13 @@ export default class SubtitleOverlay extends Extension {
             if (actors.length) {
                 const watch = Gio.bus_watch_name_on_connection(Gio.DBus.session, sender,
                     Gio.BusNameWatcherFlags.NONE, null, () => this.remove(sender));
-                this.clients.set(sender, {watch, actors});
-                for (const actor of actors)
+                const live = new Set(actors);
+                this.clients.set(sender, {watch, actors, live});
+                for (const actor of actors) {
+                    // Shell may tear down uiGroup before the bus name vanishes.
+                    actor.connect('destroy', () => live.delete(actor));
                     Main.uiGroup.add_child(actor);
+                }
             }
             invocation.return_value(null);
         } catch (error) {
@@ -78,7 +82,7 @@ export default class SubtitleOverlay extends Extension {
             return;
         this.clients.delete(sender);
         Gio.bus_unwatch_name(client.watch);
-        for (const actor of client.actors)
+        for (const actor of client.live)
             actor.destroy();
     }
 

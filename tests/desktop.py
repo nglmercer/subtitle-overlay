@@ -15,6 +15,8 @@ env = dict(
     LD_LIBRARY_PATH=f"{prefix}/lib:{base}/target/debug",
 )
 mode = sys.argv[1]
+if mode not in {"x11", "nested", "kwin", "sway"}:
+    raise SystemExit("expected x11, nested, kwin or sway")
 
 
 @contextlib.contextmanager
@@ -95,6 +97,8 @@ with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
                 "960",
                 "--height",
                 "540",
+                "--output-count",
+                "1",
             ]
         )
         server = stack.enter_context(launch(*command))

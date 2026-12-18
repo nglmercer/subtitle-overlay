@@ -232,6 +232,72 @@ impl Renderer {
 mod tests {
     use super::*;
     #[test]
+    fn translation_colors_and_layout() {
+        let mut renderer = Renderer::default();
+        let mut screen = OutputInfo {
+            id: "out".into(),
+            name: "Demo".into(),
+            x: -960,
+            y: 0,
+            width: 960,
+            height: 540,
+            scale: 1.0,
+            primary: false,
+        };
+        let mut c = Caption::new("a", "Buenos días\nGood morning");
+        c.spans.push(Span {
+            start: "Buenos días\n".len(),
+            end: c.text.len(),
+            color: 0xff91e7ff,
+        });
+        let style = CaptionStyle {
+            shadow: 0x78000000,
+            shadow_offset: 3,
+            ..CaptionStyle::default()
+        };
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            screen.scale = scale;
+            let frame = renderer.render(&screen, &c, &style, 0).unwrap().unwrap();
+            let (w, h) = frame.logical_size();
+            assert_eq!(w, 864);
+            assert!((96..=105).contains(&h));
+            let (upper, lower) = frame
+                .pixels
+                .split_at((frame.height / 2 * frame.width * 4) as usize);
+            assert!(upper
+                .as_chunks::<4>()
+                .0
+                .contains(&0xffffffffu32.to_ne_bytes()));
+            assert!(lower
+                .as_chunks::<4>()
+                .0
+                .contains(&0xff91e7ffu32.to_ne_bytes()));
+            assert!(!upper
+                .as_chunks::<4>()
+                .0
+                .contains(&0xff91e7ffu32.to_ne_bytes()));
+            assert!(frame.pixels.as_chunks::<4>().0.iter().all(|px| {
+                let [a, r, g, b] = u32::from_ne_bytes(*px).to_be_bytes();
+                r <= a && g <= a && b <= a
+            }));
+        }
+        c.text = "long sentence ".repeat(300);
+        c.spans.clear();
+        let wrapped = CaptionStyle {
+            max_width: 240,
+            max_lines: 2,
+            overflow: Overflow::Shrink,
+            ..style
+        };
+        let frame = renderer.render(&screen, &c, &wrapped, 0).unwrap().unwrap();
+        assert!(frame.logical_size().1 < 60);
+        assert!(renderer
+            .render(&screen, &c, &wrapped, 540)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
     fn unicode_and_alpha() {
         let mut renderer = Renderer::default();
         let out = OutputInfo {
