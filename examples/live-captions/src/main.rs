@@ -22,7 +22,7 @@ use anyhow::{bail, Context, Result};
 use config::Config;
 use engine::{Event, Session};
 use i18n::{tr, Language};
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 fn engine_name(speech: bool) -> &'static str {
     if speech {
@@ -64,6 +64,7 @@ fn show_help() {
 {options}
   --config {path}  --models {path}
   --model tiny|small|base  --speech-device cpu|vulkan
+  --noise-reduction off|rnnoise|nano|large
   --mode bilingual|original|translation
   --no-partials  --no-overlay  --metrics  --print-text
 
@@ -103,6 +104,7 @@ fn main() -> Result<()> {
     let root = take("--models")?;
     let mode = take("--mode")?;
     let file = take("--file")?.map(PathBuf::from);
+    let noise_reduction = take("--noise-reduction")?;
     let mic = take("--mic")?;
     let mut flag = |arg: &str| {
         if let Some(i) = args.iter().position(|s| s == arg) {
@@ -149,6 +151,9 @@ fn main() -> Result<()> {
         ))
     }
     let mut cfg = profile?;
+    if let Some(mode) = noise_reduction {
+        cfg.noise_reduction = mode;
+    }
     if let Some(device) = speech_device {
         cfg.speech_device = device;
     }
@@ -210,7 +215,7 @@ fn main() -> Result<()> {
         "preview" => {
             let mut display = display::Display::default();
             display.preview(&cfg)?;
-            std::thread::sleep(Duration::from_millis(cfg.ttl_ms));
+            std::thread::sleep(display.remaining(&cfg));
             Ok(())
         }
         "run" if file.is_some() || capture => {
@@ -258,7 +263,7 @@ fn main() -> Result<()> {
                     Event::End(r) => {
                         r?;
                         if !headless {
-                            std::thread::sleep(Duration::from_millis(cfg.ttl_ms));
+                            std::thread::sleep(screen.remaining(&cfg));
                         }
                         return Ok(());
                     }

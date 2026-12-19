@@ -4,6 +4,16 @@ For the latest measurements against `3d00f66`, see [startup, CPU use, translatio
 
 The desktop client migrated to Rust and ONNX Runtime. These checks were performed on CachyOS x86-64, AMD BC-250, Rust 1.100.1, GTK 4.24 and ONNX Runtime 1.32.0. The ONNX sessions used the CPU. The [earlier validation report](https://github.com/nglmercer/subtitle-overlay/blob/9f40066/docs/RESULTS.md) covers a different speech pipeline. Its one-hour concurrent measurements, microphone run and translation review cannot establish performance or quality for the current application.
 
+## Release checks for v0.2.0
+
+On the AMD BC-250 host, the locked Rust 1.100.1 release build ran FastEnhancer Nano with Silero and Fluid on CPU. The inputs came from [nnnoiseless at the pinned revision](https://github.com/nglmercer/nnnoiseless/tree/34818a7e25b6e8dc53ba9fcc5c710ec3918af32e/web/public). FFmpeg converted them to 16 kHz mono PCM16 WAV.
+
+- The first four seconds of `audio/es-mx.wav` produced two final captions with partials disabled.
+- Three seconds each of the desk, road, laptop and shower recordings, concatenated in that order, produced no captions.
+- The workspace suite passed 32 tests. Separate checks covered Nano and Large stream alignment and the English and Spanish GTK form.
+
+These short replays check that the feature works. They do not measure false-positive rates or live microphone quality.
+
 ## Release checks for v0.1.0
 
 | Check | Scope and result |

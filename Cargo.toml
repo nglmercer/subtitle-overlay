@@ -6,7 +6,7 @@ default-members = ["crates/*"]
 [workspace.package]
 edition = "2021"
 license = "MIT"
-version = "0.1.0"
+version = "0.2.0"
 rust-version = "1.88"
 
 [workspace.dependencies]
@@ -21,3 +21,7 @@ lto = "thin"
 
 [profile.dev]
 debug = 0
+
+# Keep streaming denoisers within the capture budget in development builds.
+[profile.dev.package.nnnoiseless]
+opt-level = 3

@@ -14,8 +14,9 @@ flowchart LR
     Backend --> X11[X11]
     Backend --> WL[Wayland]
     Backend --> GN[GNOME integration]
-    Audio[PulseAudio or WAV] --> VAD[Silero VAD ONNX]
-    VAD --> ASR[Fluid Speech · Vulkan or ONNX CPU]
+    Audio[PulseAudio or WAV] --> Filter[Optional noise reduction] --> VAD[Silero VAD ONNX]
+    Audio -->|Original PCM| Segments
+    VAD -->|Speech boundaries| Segments --> ASR[Fluid Speech · Vulkan or ONNX CPU]
     ASR --> Route[Language routing]
     Route --> Dictionary[Short ES/EN phrases]
     Dictionary --> CAP

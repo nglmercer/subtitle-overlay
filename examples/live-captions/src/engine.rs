@@ -104,7 +104,7 @@ impl Settings {
         Self {
             translation: Mutex::new((cfg.mode != "original").then(|| cfg.model.clone())),
             interval: cfg.partial_interval().into(),
-            ttl: cfg.ttl_ms.into(),
+            ttl: cfg.translation_budget_ms().into(),
         }
     }
     fn model(&self) -> Option<String> {
@@ -121,7 +121,9 @@ impl Session {
     }
     #[cfg(feature = "desktop")]
     pub fn update(&self, cfg: &Config) {
-        self.settings.ttl.store(cfg.ttl_ms, Ordering::Release);
+        self.settings
+            .ttl
+            .store(cfg.translation_budget_ms(), Ordering::Release);
         self.settings
             .interval
             .store(cfg.partial_interval(), Ordering::Release);

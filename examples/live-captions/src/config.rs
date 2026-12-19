@@ -29,6 +29,7 @@ pub fn path() -> PathBuf {
 pub struct Config {
     pub language: Language,
     pub mic: String,
+    pub noise_reduction: String,
     // Runtime override for CLI diagnostics only. The desktop always probes Vulkan.
     #[serde(skip)]
     pub speech_device: String,
@@ -41,6 +42,9 @@ pub struct Config {
     pub monitor: String,
     pub placement: Placement,
     pub ttl_ms: u64,
+    pub dynamic_duration: bool,
+    pub min_duration_ms: u64,
+    pub max_duration_ms: u64,
     pub margin: u32,
     pub max_width: u32,
     pub max_lines: u32,
@@ -78,6 +82,7 @@ impl Default for Config {
         Self {
             language: Language::System,
             mic: "default".into(),
+            noise_reduction: "rnnoise".into(),
             speech_device: "vulkan".into(),
             mode: "bilingual".into(),
             model: "tiny".into(),
@@ -88,6 +93,9 @@ impl Default for Config {
             monitor: "all".into(),
             placement: Placement::BottomCenter,
             ttl_ms: 5000,
+            dynamic_duration: false,
+            min_duration_ms: 2000,
+            max_duration_ms: 8000,
             margin: 48,
             max_width: 1200,
             max_lines: 4,
@@ -145,6 +153,16 @@ impl Config {
             tr("Invalid speech backend", "Aceleración de voz no válida")
         );
         ensure!(
+            matches!(
+                self.noise_reduction.as_str(),
+                "off" | "rnnoise" | "nano" | "large"
+            ),
+            tr(
+                "Invalid noise reduction mode",
+                "Reducción de ruido no válida"
+            )
+        );
+        ensure!(
             matches!(self.model.as_str(), "tiny" | "small" | "base"),
             tr("Invalid model", "Modelo no válido")
         );
@@ -171,6 +189,14 @@ impl Config {
             tr(
                 "Check the monitor, microphone and absolute model path",
                 "Revisa pantalla, micrófono y ruta absoluta de los modelos"
+            )
+        );
+        ensure!(
+            (300..=60000).contains(&self.min_duration_ms)
+                && (self.min_duration_ms..=60000).contains(&self.max_duration_ms),
+            tr(
+                "Use 300–60000 ms and keep the minimum at or below the maximum.",
+                "Usa entre 300 y 60000 ms. El mínimo no puede superar el máximo."
             )
         );
         color(&self.translation_color)?;
@@ -227,6 +253,27 @@ impl Config {
             .style(self.style()?)
             .build()?)
     }
+    pub fn translation_budget_ms(&self) -> u64 {
+        if self.dynamic_duration {
+            self.max_duration_ms
+        } else {
+            self.ttl_ms
+        }
+    }
+    pub fn reading_time(&self, original: &str, translation: Option<&str>) -> Duration {
+        if !self.dynamic_duration {
+            return Duration::from_millis(self.ttl_ms);
+        }
+        let count = |text: &str| text.trim().chars().count() as u64;
+        let source = count(original);
+        let length = match translation.filter(|t| !t.trim().is_empty()) {
+            Some(t) if self.mode == "translation" => count(t),
+            Some(t) if self.mode == "bilingual" => source.max(count(t)),
+            _ => source,
+        };
+        let ms = (length * 1000).div_ceil(15);
+        Duration::from_millis(ms.clamp(self.min_duration_ms, self.max_duration_ms))
+    }
     pub fn caption(
         &self,
         id: &str,
@@ -255,6 +302,7 @@ impl Config {
     #[cfg(feature = "desktop")]
     pub fn needs_restart(&self, other: &Self) -> bool {
         self.mic != other.mic
+            || self.noise_reduction != other.noise_reduction
             || self.models != other.models
             || self.speech_device != other.speech_device
     }
@@ -262,6 +310,37 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fixed_and_dynamic_reading_time() -> Result<()> {
+        let mut cfg = Config::parse("ttl_ms = 4800")?;
+        let medium = "á".repeat(60);
+        let long = "x".repeat(180);
+        assert_eq!(cfg.reading_time("sí", Some(&long)).as_millis(), 4800);
+        cfg.dynamic_duration = true;
+        assert_eq!(cfg.reading_time("sí", None).as_secs(), 2);
+        assert_eq!(
+            cfg.reading_time("sí", Some(&medium)),
+            Duration::from_secs(4)
+        );
+        assert_eq!(
+            cfg.reading_time(&medium, Some("ok")),
+            Duration::from_secs(4)
+        );
+        assert_eq!(cfg.reading_time("sí", Some(&long)).as_secs(), 8);
+        cfg.mode = "original".into();
+        assert_eq!(cfg.reading_time("sí", Some(&long)).as_secs(), 2);
+        cfg.mode = "translation".into();
+        assert_eq!(cfg.reading_time(&long, Some(&medium)).as_secs(), 4);
+        assert_eq!(cfg.reading_time(&medium, Some(" ")).as_secs(), 4);
+        cfg.min_duration_ms = 4200;
+        cfg.max_duration_ms = 6200;
+        assert_eq!(cfg.reading_time(&medium, None).as_millis(), 4200);
+        assert_eq!(cfg.reading_time(&long, None).as_millis(), 6200);
+        assert_eq!(Config::parse(&toml::to_string(&cfg)?)?, cfg);
+        cfg.min_duration_ms = 6300;
+        assert!(cfg.validate().is_err());
+        Ok(())
+    }
     #[test]
     fn language_roundtrip() -> Result<()> {
         assert_eq!(Config::parse("")?.language, Language::System);

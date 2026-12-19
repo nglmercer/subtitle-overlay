@@ -24,6 +24,7 @@ pub struct Form {
     edited: Rc<Cell<Option<Instant>>>,
     mode: [gtk::ToggleButton; 3],
     mic: gtk::ComboBoxText,
+    noise_reduction: gtk::ComboBoxText,
     model: gtk::ComboBoxText,
     partials: gtk::Switch,
     partial_ms: gtk::SpinButton,
@@ -35,6 +36,9 @@ pub struct Form {
     margin: gtk::SpinButton,
     max_width: gtk::SpinButton,
     ttl_ms: gtk::SpinButton,
+    dynamic_duration: gtk::CheckButton,
+    min_duration_ms: gtk::SpinButton,
+    max_duration_ms: gtk::SpinButton,
     family: gtk::ComboBoxText,
     font_size: gtk::SpinButton,
     foreground: gtk::Entry,
@@ -71,6 +75,19 @@ impl Form {
                 ("tiny", tr("Tiny · fastest", "Tiny · rápido")),
                 ("small", tr("Small · balanced", "Small · equilibrado")),
                 ("base", tr("Base · largest", "Base · mayor capacidad")),
+            ],
+        );
+        let noise_reduction = choice(
+            &voice,
+            tr(
+                "Noise reduction for speech detection",
+                "Reducción de ruido para detectar voz",
+            ),
+            &[
+                ("off", tr("Off", "Desactivada")),
+                ("rnnoise", "RNNoise"),
+                ("nano", "FastEnhancer Nano · ONNX"),
+                ("large", "FastEnhancer Large · ONNX"),
             ],
         );
         let live = columns(&voice);
@@ -124,20 +141,28 @@ impl Form {
             8192,
             32,
         );
-        let ttl_ms = stepper(
-            &layout,
-            tr("Duration (ms)", "Duración (ms)"),
-            300,
-            60000,
-            100,
-        );
-        hint(
-            &screen,
-            tr(
-                "Alt+P tests the position. Allow enough time for translation before captions expire.",
-                "Alt+P prueba la posición. Deja tiempo para traducir antes de que caduque el texto.",
-            ),
-        );
+        let dynamic_duration =
+            gtk::CheckButton::with_label(tr("Automatic duration", "Duración automática"));
+        screen.append(&dynamic_duration);
+        let timing = columns(&screen);
+        let ttl_ms = stepper(&timing, tr("Fixed (ms)", "Fija (ms)"), 300, 60000, 100);
+        let min_duration_ms = stepper(&timing, tr("Minimum (ms)", "Mínima (ms)"), 300, 60000, 100);
+        let max_duration_ms = stepper(&timing, tr("Maximum (ms)", "Máxima (ms)"), 300, 60000, 100);
+        dynamic_duration
+            .bind_property("active", &ttl_ms, "sensitive")
+            .invert_boolean()
+            .sync_create()
+            .build();
+        for spin in [&min_duration_ms, &max_duration_ms] {
+            dynamic_duration
+                .bind_property("active", spin, "sensitive")
+                .sync_create()
+                .build();
+        }
+        hint(&screen, tr(
+            "Automatic timing uses 15 characters per second and the longer text in bilingual mode. Press Alt+P to preview.",
+            "La duración automática usa 15 caracteres por segundo y el texto más largo en modo bilingüe. Prueba con Alt+P.",
+        ));
 
         let text = page(&widget, "text");
         let typeface = columns(&text);
@@ -170,6 +195,7 @@ impl Form {
             edited: Rc::new(Cell::new(None)),
             mode,
             mic,
+            noise_reduction,
             model,
             partials,
             partial_ms,
@@ -181,6 +207,9 @@ impl Form {
             margin,
             max_width,
             ttl_ms,
+            dynamic_duration,
+            min_duration_ms,
+            max_duration_ms,
             family,
             font_size,
             foreground,
@@ -202,6 +231,7 @@ impl Form {
         }
         for combo in [
             &self.mic,
+            &self.noise_reduction,
             &self.model,
             &self.backend,
             &self.monitor,
@@ -219,16 +249,21 @@ impl Form {
             spin.connect_changed(move |_| edits.set(Some(Instant::now())));
         }
         let edits = self.edited.clone();
+        self.dynamic_duration
+            .connect_toggled(move |_| edits.set(Some(Instant::now())));
+        let edits = self.edited.clone();
         self.partials
             .connect_active_notify(move |_| edits.set(Some(Instant::now())));
     }
 
-    fn numbers(&self) -> [&gtk::SpinButton; 7] {
+    fn numbers(&self) -> [&gtk::SpinButton; 9] {
         [
             &self.partial_ms,
             &self.margin,
             &self.max_width,
             &self.ttl_ms,
+            &self.min_duration_ms,
+            &self.max_duration_ms,
             &self.font_size,
             &self.outline_width,
             &self.max_lines,
@@ -311,6 +346,7 @@ impl Form {
             button.set_active(c.placement == pos);
         }
         set_editable(&self.mic, &c.mic);
+        self.noise_reduction.set_active_id(Some(&c.noise_reduction));
         self.model.set_active_id(Some(&c.model));
         self.partials.set_active(c.partials);
         self.partial_ms.set_value(c.partial_ms as f64);
@@ -318,6 +354,9 @@ impl Form {
         set_editable(&self.monitor, &c.monitor);
         self.margin.set_value(c.margin.into());
         self.max_width.set_value(c.max_width.into());
+        self.dynamic_duration.set_active(c.dynamic_duration);
+        self.min_duration_ms.set_value(c.min_duration_ms as f64);
+        self.max_duration_ms.set_value(c.max_duration_ms as f64);
         self.ttl_ms.set_value(c.ttl_ms as f64);
         entry(&self.family).set_text(&c.family);
         self.font_size.set_value(c.font_size.into());
@@ -338,6 +377,7 @@ impl Form {
         let cfg = Config {
             mode: selected(&self.mode, MODES).to_owned(),
             mic: value(&self.mic),
+            noise_reduction: value(&self.noise_reduction),
             model: value(&self.model),
             partials: self.partials.is_active(),
             partial_ms: number(&self.partial_ms)? as u64,
@@ -346,6 +386,9 @@ impl Form {
             placement: selected(&self.placement, POSITIONS),
             margin: number(&self.margin)? as u32,
             max_width: number(&self.max_width)? as u32,
+            dynamic_duration: self.dynamic_duration.is_active(),
+            min_duration_ms: number(&self.min_duration_ms)? as u64,
+            max_duration_ms: number(&self.max_duration_ms)? as u64,
             ttl_ms: number(&self.ttl_ms)? as u64,
             family: value(&self.family),
             font_size: number(&self.font_size)? as f32,
@@ -396,13 +439,27 @@ mod tests {
             );
             assert_eq!(form.read(&cfg)?, cfg);
             entry(&form.mic).set_text("virtual.monitor");
+            form.noise_reduction.set_active_id(Some("large"));
+            assert!(form.ttl_ms.is_sensitive());
+            assert!(!form.min_duration_ms.is_sensitive());
+            form.dynamic_duration.set_active(true);
+            assert!(!form.ttl_ms.is_sensitive());
+            assert!(form.min_duration_ms.is_sensitive() && form.max_duration_ms.is_sensitive());
+            form.min_duration_ms.set_text("1700");
+            form.max_duration_ms.set_text("9100");
             form.choices("mic", &["default".into(), "other".into()]);
             form.placement[0].set_active(true);
             form.mode[2].set_active(true);
             form.partial_ms.set_text("2400");
             let changed = form.read(&cfg)?;
             assert_eq!(changed.language, language);
+            assert!(changed.dynamic_duration);
+            assert_eq!(
+                (changed.min_duration_ms, changed.max_duration_ms),
+                (1700, 9100)
+            );
             assert_eq!(changed.mic, "virtual.monitor");
+            assert_eq!(changed.noise_reduction, "large");
             assert_eq!(changed.placement, Placement::TopCenter);
             assert_eq!(changed.mode, "translation");
             assert_eq!(changed.partial_ms, 2400);

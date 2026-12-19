@@ -12,6 +12,8 @@ use ort::{
 };
 use std::{path::Path, thread, time::Duration};
 
+mod noise;
+
 const FRAME: usize = 512;
 pub struct Segment {
     pub pcm: Vec<f32>,
@@ -44,6 +46,7 @@ impl Vad {
 #[derive(Default)]
 struct Endpoint {
     live: bool,
+    candidate: bool,
     quiet: usize,
     pcm: Vec<f32>,
     last_partial: usize,
@@ -51,9 +54,10 @@ struct Endpoint {
 impl Endpoint {
     fn push(&mut self, block: &[f32], prob: f32, partial_ms: Option<u64>) -> Option<Segment> {
         self.pcm.extend_from_slice(block);
-        if prob >= 0.5 {
-            self.live = true;
-            self.quiet = 0
+        // Reject isolated spikes. Pre-roll retains the first speech block.
+        if !self.live {
+            self.live = self.candidate && prob >= 0.5;
+            self.candidate = prob >= 0.5;
         }
         if !self.live {
             if self.pcm.len() > FRAME * 6 {
@@ -136,8 +140,19 @@ pub fn capture(
         window: [0.; 576],
     };
     let mut endpoint = Endpoint::default();
-    let mut process = |samples: &[f32]| -> Result<bool> {
-        let probability = vad.probability(samples)?;
+    let mut noise = noise::Filter::new(cfg)?;
+    let delayed = noise.is_some();
+    let mut process = |samples: &[f32; FRAME]| -> Result<bool> {
+        let (samples, detection) = match &mut noise {
+            Some(filter) => {
+                let Some(pair) = filter.push(samples)? else {
+                    return Ok(true);
+                };
+                pair
+            }
+            None => (&samples[..], &samples[..]),
+        };
+        let probability = vad.probability(detection)?;
         let ms = interval.load(std::sync::atomic::Ordering::Acquire);
         Ok(endpoint
             .push(samples, probability, (ms > 0).then_some(ms))
@@ -171,6 +186,10 @@ pub fn capture(
             if !process(&samples)? {
                 return Ok(());
             }
+        }
+        // Deliver the final original frame after the denoiser's one-block delay.
+        if running() && delayed && !process(&[0.; FRAME])? {
+            return Ok(());
         }
         if running() && endpoint.live {
             emit(Segment {
@@ -337,6 +356,11 @@ mod tests {
             assert!(v.push(&frame, 0., None).is_none());
         }
         assert!(v.pcm.len() <= 6 * FRAME);
+        assert!(v.push(&frame, 0.8, Some(200)).is_none());
+        for _ in 0..12 {
+            assert!(v.push(&frame, 0., None).is_none());
+        }
+        assert!(v.push(&frame, 0.8, Some(200)).is_none());
         assert!(v.push(&frame, 0.8, Some(200)).is_some());
         for _ in 0..9 {
             assert!(v.push(&frame, 0., None).is_none());

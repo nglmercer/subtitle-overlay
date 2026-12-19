@@ -12,10 +12,10 @@ Descarga el archivo `subtitle-overlay-x86_64-unknown-linux-gnu.tar.gz` y `SHA256
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-mkdir -p "$HOME/.local/opt/subtitle-overlay-0.1.0"
+mkdir -p "$HOME/.local/opt/subtitle-overlay-0.2.0"
 tar -xzf subtitle-overlay-x86_64-unknown-linux-gnu.tar.gz \
-  -C "$HOME/.local/opt/subtitle-overlay-0.1.0" --strip-components=1
-cd "$HOME/.local/opt/subtitle-overlay-0.1.0"
+  -C "$HOME/.local/opt/subtitle-overlay-0.2.0" --strip-components=1
+cd "$HOME/.local/opt/subtitle-overlay-0.2.0"
 ./bin/timed "Subtítulos de prueba"
 ```
 
@@ -44,6 +44,12 @@ El acceso apunta a la ubicación actual del ejecutable. Si lo mueves, vuelve a e
 | --- | --- |
 | [![Elegir el monitor y la duración](display.png)](display.png) | [![Elegir fuente, colores y contorno](style.png)](style.png) |
 
+## Reducción de ruido
+
+En **Voz**, RNNoise viene activado. Si prefieres un modelo ONNX ligero, selecciona **FastEnhancer Nano** (145 KB). Para probar con ruido o eco, elige **FastEnhancer Large** (2,09 MB). Detén el micrófono y pulsa **Preparar y guardar** en la guía para descargar solo el modelo elegido. Si el micrófono ya filtra el ruido, puedes desactivar esta opción.
+
+El filtro ayuda a detectar cuándo hablas. El reconocimiento recibe el audio original. Silero necesita dos bloques consecutivos de 32 ms con voz para iniciar un subtítulo.
+
 ## Elegir qué aparece en pantalla
 
 | Modo | Qué verás |
@@ -52,7 +58,9 @@ El acceso apunta a la ubicación actual del ejecutable. Si lo mueves, vuelve a e
 | **Solo original** | La transcripción sin cargar los modelos de traducción |
 | **Solo traducción** | La traducción de cada frase completa. Si el idioma es incierto, es otro idioma o el traductor falla, puede mostrarse el original |
 
-**Solo traducción** espera a que termines la frase y desactiva los avances. Al cambiar de modo recuperas tu preferencia anterior. Una traducción tardía no reinicia la duración del subtítulo. Si el texto desaparece demasiado pronto, aumenta **Pantalla → Duración**.
+**Solo traducción** espera a que termines la frase y desactiva los avances. Al cambiar de modo recuperas tu preferencia anterior. En **Pantalla**, deja desmarcada **Duración automática** para usar un tiempo fijo (5 segundos por defecto). Con duración fija, una traducción tardía conserva el tiempo restante.
+
+Activa **Duración automática** para calcular el tiempo a 15 caracteres por segundo. Puedes ajustar la mínima y la máxima entre 300 y 60000 ms. Con los límites iniciales de 2 y 8 segundos, un saludo corto dura 2 segundos y una frase de 60 caracteres dura 4. En modo bilingüe cuenta el texto más largo desde que aparece el original. En **Solo traducción** la cuenta empieza al aparecer el texto.
 
 ## Palabras cortas
 
@@ -80,9 +88,9 @@ El perfil predeterminado es `~/.config/subtitle-overlay/config.toml`. Si definis
 | Editar el archivo desde otra aplicación | Se comprueba cada 240 ms. Un cambio válido sustituye incluso los cambios locales sin guardar |
 | Guardar un TOML inválido fuera de la aplicación | Se mantiene la última configuración válida. Corrige el archivo y pulsa **Revertir** antes de guardar |
 
-La presentación, el idioma de la interfaz, la duración, los avances y el modo cambian sin detener la captura. Cambiar de traductor recarga sus dos sentidos. Cambiar el micrófono o la carpeta de modelos reinicia la sesión de voz y puede interrumpir una frase. Editar el perfil con el micrófono apagado no lo activa.
+La presentación, el idioma de la interfaz, la duración, los avances y el modo cambian sin detener la captura. Cambiar de traductor recarga sus dos sentidos. Cambiar el micrófono, la reducción de ruido o la carpeta de modelos reinicia la sesión de voz y puede interrumpir una frase. Editar el perfil con el micrófono apagado no lo activa.
 
-Los colores se escriben como `#RRGGBB`. `partial_ms` controla el intervalo mínimo entre avances y `ttl_ms` la duración de cada subtítulo. Reducir los avances disminuye el trabajo de CPU. Consulta el [perfil de ejemplo](../examples/live-captions/config.example.toml).
+Los colores se escriben como `#RRGGBB`. `partial_ms` controla el intervalo mínimo entre avances y `ttl_ms` la duración fija. Con `dynamic_duration = true` se aplican `min_duration_ms` y `max_duration_ms`. Reducir los avances disminuye el trabajo de CPU. Consulta el [perfil de ejemplo](../examples/live-captions/config.example.toml).
 
 ## Idioma y atajos
 

@@ -3,6 +3,7 @@
 # Interface language only. Speech detection stays automatic.
 language = "system" # "system", "en" or "es"
 mic = "default"
+noise_reduction = "rnnoise" # "off", "rnnoise", "nano" or "large"
 mode = "bilingual"
 model = "tiny"
 partials = true
@@ -12,6 +13,9 @@ backend = "auto"
 monitor = "all"
 placement = "bottom_center"
 ttl_ms = 5000
+dynamic_duration = false # true uses 15 characters per second
+min_duration_ms = 2000
+max_duration_ms = 8000
 margin = 48
 max_width = 1200
 max_lines = 4

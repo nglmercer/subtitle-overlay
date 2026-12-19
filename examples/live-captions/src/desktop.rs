@@ -216,7 +216,7 @@ impl State {
     fn apply(&mut self, cfg: Config) -> Result<()> {
         let language_changed = self.cfg.language != cfg.language;
         if self.cfg.needs_restart(&cfg) && self.session.is_some() {
-            models::available(&cfg.models)?;
+            models::available(&cfg)?;
             self.start(&cfg)?;
         } else {
             let mut same_locale = self.cfg.clone();

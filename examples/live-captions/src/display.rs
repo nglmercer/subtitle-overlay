@@ -16,6 +16,14 @@ struct Row {
     pending: bool,
 }
 impl Row {
+    fn remaining(&self, cfg: &Config) -> Duration {
+        let duration = if !self.visible(cfg) {
+            Duration::from_millis(cfg.translation_budget_ms())
+        } else {
+            cfg.reading_time(&self.text, self.translation.as_deref())
+        };
+        duration.saturating_sub(self.since.elapsed())
+    }
     fn visible(&self, cfg: &Config) -> bool {
         cfg.mode != "translation" || !self.pending
     }
@@ -51,8 +59,16 @@ impl Display {
         self.rows
             .iter()
             .rev()
-            .find(|r| r.visible(cfg) && r.since.elapsed() < Duration::from_millis(cfg.ttl_ms))
+            .find(|r| r.visible(cfg) && !r.remaining(cfg).is_zero())
             .map(|row| (row.text.as_str(), row.translation.as_deref()))
+    }
+    pub fn remaining(&self, cfg: &Config) -> Duration {
+        self.rows
+            .iter()
+            .filter(|r| r.visible(cfg))
+            .map(|r| r.remaining(cfg))
+            .max()
+            .unwrap_or_default()
     }
     pub fn preview(&mut self, cfg: &Config) -> Result<()> {
         self.apply(cfg, true)?;
@@ -84,14 +100,19 @@ impl Display {
                     }
                 }
             }
-            Event::Translated(key, text) => {
-                if let Some(row) = self.rows.iter_mut().find(|r| r.key == *key) {
-                    row.translation = Some(text.clone());
-                    row.pending = false;
-                }
-            }
-            Event::Fallback(key) => {
-                if let Some(row) = self.rows.iter_mut().find(|r| r.key == *key) {
+            Event::Translated(key, _) | Event::Fallback(key) => {
+                if let Some(row) = self
+                    .rows
+                    .iter_mut()
+                    .find(|r| r.key == *key && !r.remaining(cfg).is_zero())
+                {
+                    // In translation-only mode the viewer has seen no text yet.
+                    if cfg.dynamic_duration && !row.visible(cfg) {
+                        row.since = Instant::now();
+                    }
+                    if let Event::Translated(_, text) = event {
+                        row.translation = Some(text.clone());
+                    }
                     row.pending = false;
                 }
             }
@@ -100,20 +121,19 @@ impl Display {
         self.paint(cfg)
     }
     fn paint(&mut self, cfg: &Config) -> Result<()> {
-        let duration = Duration::from_millis(cfg.ttl_ms);
         if let Some(overlay) = &self.overlay {
-            for old in self.rows.iter().filter(|r| r.since.elapsed() >= duration) {
+            for old in self.rows.iter().filter(|r| r.remaining(cfg).is_zero()) {
                 overlay.remove(&old.key.to_string())?;
             }
         }
-        self.rows.retain(|r| r.since.elapsed() < duration);
+        self.rows.retain(|r| !r.remaining(cfg).is_zero());
         if let Some(overlay) = &self.overlay {
             for row in &self.rows {
                 if !row.visible(cfg) {
                     overlay.remove(&row.key.to_string())?;
                     continue;
                 }
-                let ttl = duration.saturating_sub(row.since.elapsed());
+                let ttl = row.remaining(cfg);
                 if !ttl.is_zero() {
                     overlay.upsert(cfg.caption(
                         &row.key.to_string(),
@@ -151,6 +171,28 @@ mod tests {
         assert!(d.rows[0].visible(&cfg));
         d.update(&cfg, &Event::Original(2, "bonjour".into(), true, None))?;
         assert!(d.rows[1].visible(&cfg));
+        Ok(())
+    }
+    #[test]
+    fn dynamic_translation_timing() -> Result<()> {
+        let mut d = Display::default();
+        let mut cfg = Config {
+            dynamic_duration: true,
+            mode: "translation".into(),
+            ..Config::default()
+        };
+        d.update(
+            &cfg,
+            &Event::Original(1, "hola".into(), true, Some("es-en")),
+        )?;
+        d.rows[0].since -= Duration::from_secs(3);
+        assert!(d.remaining(&cfg).is_zero());
+        d.update(&cfg, &Event::Translated(1, "a".repeat(60)))?;
+        assert!(d.remaining(&cfg) > Duration::from_secs(3));
+        cfg.mode = "bilingual".into();
+        d.rows[0].since -= Duration::from_secs(5);
+        d.update(&cfg, &Event::Translated(1, "b".repeat(120)))?;
+        assert!(d.rows.is_empty());
         Ok(())
     }
     #[test]

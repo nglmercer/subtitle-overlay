@@ -20,10 +20,10 @@ In the download directory, verify the files you downloaded. Check that the comma
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-mkdir -p "$HOME/.local/opt/subtitle-overlay-0.1.0"
+mkdir -p "$HOME/.local/opt/subtitle-overlay-0.2.0"
 tar -xzf subtitle-overlay-x86_64-unknown-linux-gnu.tar.gz \
-  -C "$HOME/.local/opt/subtitle-overlay-0.1.0" --strip-components=1
-cd "$HOME/.local/opt/subtitle-overlay-0.1.0"
+  -C "$HOME/.local/opt/subtitle-overlay-0.2.0" --strip-components=1
+cd "$HOME/.local/opt/subtitle-overlay-0.2.0"
 ./bin/timed "¡Hola! Hello!"
 ```
 
@@ -48,7 +48,7 @@ In the [setup guide](../README.md#desktop-application), **Prepare & save** downl
 Use a Rust toolchain with Cargo, a C compiler and linker, and pkg-config. The library declares Rust 1.88. The Live Captions package requires Rust 1.92 or newer. Install GTK4 and libpulse development files for the desktop build. The CLI-only build needs libpulse development files. The standalone renderer has neither dependency.
 
 ```sh
-git clone --branch v0.1.0 --depth 1 https://github.com/nglmercer/subtitle-overlay.git
+git clone --branch v0.2.0 --depth 1 https://github.com/nglmercer/subtitle-overlay.git
 cd subtitle-overlay
 cargo run --release --locked -p subtitle-overlay --example timed
 cargo build --release --locked -p live-captions

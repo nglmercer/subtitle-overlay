@@ -10,7 +10,7 @@ Add the renderer from the tagged source. For local development you can instead u
 
 ```toml
 [dependencies]
-subtitle-overlay = { git = "https://github.com/nglmercer/subtitle-overlay.git", tag = "v0.1.0" }
+subtitle-overlay = { git = "https://github.com/nglmercer/subtitle-overlay.git", tag = "v0.2.0" }
 ```
 
 Use one stable ID to replace a partial subtitle with the final version. A newline keeps the original and translation in a single update.

@@ -131,9 +131,20 @@ pub fn verified(path: &Path, size: u64, expected: &str) -> Result<bool> {
 }
 
 type Artifact = (&'static str, u64, &'static str, &'static str);
+pub fn denoiser(cfg: &Config) -> Option<&'static str> {
+    match cfg.noise_reduction.as_str() {
+        "nano" => Some("onnx/denoise/nano.onnx"),
+        "large" => Some("onnx/denoise/large.onnx"),
+        _ => None,
+    }
+}
 fn selected(cfg: &Config, speech: bool) -> Vec<Artifact> {
     if speech {
-        artifacts("onnx/fluid/").collect()
+        let mut files: Vec<_> = artifacts("onnx/fluid/").collect();
+        if let Some(path) = denoiser(cfg) {
+            files.extend(artifacts(path));
+        }
+        files
     } else if cfg.mode == "original" {
         Vec::new()
     } else {
@@ -181,10 +192,13 @@ fn artifacts(prefix: &str) -> impl Iterator<Item = Artifact> + '_ {
         })
 }
 #[cfg(feature = "desktop")]
-pub fn available(root: &Path) -> Result<()> {
-    for (name, size, _, _) in artifacts("onnx/fluid/") {
+pub fn available(cfg: &Config) -> Result<()> {
+    for (name, size, _, _) in selected(cfg, true) {
         ensure!(
-            root.join(name).metadata().is_ok_and(|m| m.len() == size),
+            cfg.models
+                .join(name)
+                .metadata()
+                .is_ok_and(|m| m.len() == size),
             tr(
                 "Speech model missing. Check the selected folder.",
                 "No se encontró el modelo de voz. Revisa la carpeta seleccionada."
@@ -213,6 +227,28 @@ pub fn check(root: &Path, prefix: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denoiser_download_is_opt_in() -> Result<()> {
+        let mut cfg = Config::parse("")?;
+        assert_eq!(cfg.noise_reduction, "rnnoise");
+        let base = selected(&cfg, true);
+        assert!(base.iter().all(|file| file.0.starts_with("onnx/fluid/")));
+        cfg.noise_reduction = "off".into();
+        assert_eq!(selected(&cfg, true), base);
+        cfg.noise_reduction = "large".into();
+        let large = selected(&cfg, true);
+        assert_eq!(large.len(), base.len() + 1);
+        assert_eq!(large.last().unwrap().0, "onnx/denoise/large.onnx");
+        cfg.noise_reduction = "nano".into();
+        let nano = selected(&cfg, true);
+        assert_eq!(nano.len(), base.len() + 1);
+        assert_eq!(nano.last().unwrap().0, "onnx/denoise/nano.onnx");
+        cfg.noise_reduction = "unknown".into();
+        assert!(cfg.validate().is_err());
+        Ok(())
+    }
+
     #[cfg(feature = "desktop")]
     #[test]
     fn inventory_tracks_missing_files_and_mode() -> Result<()> {

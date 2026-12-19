@@ -28,6 +28,17 @@ bin=target/release/live-captions
 
 `prepare` fetches missing or damaged files. `verify` checks them offline. Both can generate the local translation graphs. Use `--mode original` for speech alone. The `translate` command uses the selected neural model and an explicit direction. Automatic detection and short-phrase matching belong to the speech pipeline.
 
+## Noise reduction
+
+RNNoise runs by default on microphone and WAV input. Try FastEnhancer Nano for a lightweight ONNX filter or Large for noisy rooms and echo. Select Off if your microphone already suppresses noise or quiet speech is being missed. The desktop offers these choices under Voice. Stop capture and prepare the models when selecting Nano or Large for the first time.
+
+```sh
+"$bin" prepare --mode original --noise-reduction nano
+"$bin" --mic default --mode original --noise-reduction nano
+```
+
+Silero checks the filtered signal and requires two consecutive 32 ms speech blocks to start a caption. The recognizer receives the original audio, including the pre-roll. All filters buffer one extra 32 ms block. Off keeps speech detection active.
+
 ## Replay a file or start the microphone
 
 ```sh
@@ -45,6 +56,7 @@ bin=target/release/live-captions
 | `--model tiny`, `small` or `base` | Choose the matching ES → EN and EN → ES weights |
 | `--mode bilingual`, `original` or `translation` | Show both, just the original or the translation with fallback |
 | `--speech-device cpu` or `vulkan` | Force CPU or attempt the native Vulkan worker with automatic CPU fallback |
+| `--noise-reduction rnnoise`, `nano`, `large` or `off` | Filter the signal used for speech detection |
 | `--no-partials` | Skip provisional recognition |
 | `--no-overlay` | Run without a display |
 | `--metrics` | Emit line-delimited JSON events on stdout |
@@ -72,7 +84,9 @@ The default profile is `$XDG_CONFIG_HOME/subtitle-overlay/config.toml`, usually 
 | --- | --- |
 | `language` | `system`, `en` or `es`. The interface language is independent of the spoken language |
 | `partial_ms` | 200–5000 ms, default 1800. Ignored when partials are disabled or only translations are visible |
-| `ttl_ms` | 300–60000 ms, default 5000. Translation uses the remaining lifetime |
+| `ttl_ms` | Fixed duration, 300–60000 ms, default 5000. Translation uses the remaining lifetime |
+| `dynamic_duration` | Default false. When enabled, allow 15 characters per second for the visible text, using the longer text in bilingual mode. Translation-only timing begins on display |
+| `min_duration_ms`, `max_duration_ms` | Automatic reading time limits, default 2000 and 8000 ms. Both accept 300–60000 ms, with minimum ≤ maximum |
 | `backend` | `auto`, `x11`, `wayland` or `gnome`. See [platform selection](../../docs/BACKENDS.md) |
 | `monitor` | `all` or an exact output name |
 | `models` | Absolute directory or a path starting with `~/` |
