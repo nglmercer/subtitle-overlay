@@ -60,6 +60,31 @@ The first run repeated a three-phrase WAV 10 times and the second 11 times. The 
 
 With the word-confidence and partial-history checks enabled, three more repeats ran while two long-running caption sessions and two evaluation engines shared the GPU. The nine finals yielded all six expected bilingual updates, no French translation and zero queue drops. First partial, final, MT, render and bilingual p95 values were 1388.8, 2015.8, 244.4, 13.4 and 2273.1 ms respectively. Median bilingual time was 1313.3 ms. The final and bilingual p95 exceeded the provisional targets under this five-engine load. For this small trial p95 again equals the slowest sample.
 
+After the competing sessions exited, the same three repeats with the updated policy and a single engine yielded nine finals and six bilingual submissions with no drops. First partial, final, MT, render and bilingual p95 were 1269.0, 806.8, 239.2, 14.1 and 1060.0 ms respectively. Median bilingual submission was 826.0 ms. Both short comparisons use the same three synthetic utterances and exclude physical capture and scanout.
+
+### Two simultaneous one-hour sessions
+
+Two independent user services each replayed 180 copies of the same ES, EN and FR fixture in real time on a private Sway display. Each ran Fluid Speech Pro on Vulkan, a Python client and two Tiny INT8 CPU workers with two threads each. The timing probe and drop counter ran against the earlier release build at `7911507`. These sessions started before the new confidence and partial-history rules. Additional speech evaluation jobs shared the GPU for part of the hour. Both services exited successfully after 1 h 6.3 s.
+
+| Observation per session | A | B |
+| --- | ---: | ---: |
+| Engine hello from client start | 2.885 s | 2.884 s |
+| Final segments, ES / EN / FR | 180 / 180 / 180 | 180 / 180 / 180 |
+| Bilingual submissions / queue drops | 360 / 0 | 360 / 0 |
+| First partial p95 | 1397.2 ms | 1396.3 ms |
+| Final p95 | 1355.8 ms | 1347.6 ms |
+| MT including queue p95 | 265.6 ms | 267.9 ms |
+| Renderer submission p95 | 13.2 ms | 13.2 ms |
+| End of speech to bilingual submission, median | 970.6 ms | 975.6 ms |
+| End of speech to bilingual submission, p95 | 1527.0 ms | 1528.5 ms |
+| Mean CPU as a fraction of one core | 19.02% | 19.29% |
+| Peak sampled RSS / last sample | 644.1 / 286.4 MiB | 643.9 / 237.9 MiB |
+| Accumulated GPU engine time | 390.44 s | 390.73 s |
+
+Each run checked language order and the presence of a bilingual update for every Spanish and English final and none for French. Both missed the 1200 ms final transcript target. First partial, MT, renderer and bilingual submission p95 stayed within their targets.
+
+Resource sampling covered the Python client and direct child processes at 60 one-minute intervals. Summed RSS counts shared pages in each process and excludes the compositor. The full systemd service peaks including the test desktop were 1.4G and 1.3G, with swap peaks of 344.9M and 357.9M. GPU time adds DRM engine counter deltas after deduplicating client IDs. Multiple engines can overlap, so the sum cannot be interpreted as wall time or normalized GPU utilization. Engine hello measures availability of the speech service. It excludes any outstanding initialization of translation workers.
+
 ## Speech calibration
 
 The first batch used six clips each from ten languages in the Fluid Captions spike manifest. It included MINDS-14 and Multilingual LibriSpeech rows 20–25. The longest final in each clip matched its language on all 60 clips. Across 140 final segments the initial rule routed 25 of 26 ES/EN segments correctly and misrouted one five-word Dutch fragment as English. The stricter short-phrase gate also skips a five-word Spanish fragment in that batch. Normalized word and character edits totalled 181/1802 and 365/9987.
