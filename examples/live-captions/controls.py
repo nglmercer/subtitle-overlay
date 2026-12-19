@@ -131,6 +131,9 @@ class Preferences(QTabWidget):
         box = QComboBox()
         self.fields[key] = box
         box.setEditable(editable)
+        box.setAccessibleName(label)
+        if editable:
+            box.lineEdit().setAccessibleName(label)
         box.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
@@ -140,6 +143,10 @@ class Preferences(QTabWidget):
             names, CHOICES[key] if values is None else values, strict=True
         ):
             box.addItem(name, value)
+        box.setAccessibleDescription(f"{label} · {box.currentText()}")
+        box.currentTextChanged.connect(
+            lambda value: box.setAccessibleDescription(f"{label} · {value}")
+        )
         box.currentTextChanged.connect(lambda: self.changed.emit())
         self.form.addRow(label, box)
 
@@ -186,6 +193,7 @@ class Preferences(QTabWidget):
     def color(self, key, label):
         button = QPushButton()
         self.fields[key] = button
+        button.setProperty("colorLabel", label)
 
         def select():
             color = QColorDialog.getColor(QColor(button.text()), self, label)
@@ -202,13 +210,16 @@ class Preferences(QTabWidget):
         swatch.fill(QColor(value))
         button.setIcon(QIcon(swatch))
         button.setText(value)
+        button.setAccessibleName(f"Color · {button.property('colorLabel')} · {value}")
 
     def directory(self, key, label):
         row = QHBoxLayout()
         edit = QLineEdit()
+        edit.setAccessibleName(f"Carpeta de {label}")
         self.fields[key] = edit
         edit.textChanged.connect(lambda: self.changed.emit())
         button = QPushButton("Elegir…")
+        button.setAccessibleName(f"Elegir carpeta de {label}")
 
         def browse():
             value = QFileDialog.getExistingDirectory(self, label, edit.text())

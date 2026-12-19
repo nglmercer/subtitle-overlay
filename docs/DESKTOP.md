@@ -27,6 +27,12 @@ El SDK extraído ya incluye la biblioteca compilada. Omite el primer comando en 
 5. Pulsa **Guardar** y luego **Iniciar micrófono**. La aplicación indica cuándo recibe audio. Habla en español o inglés y espera al final de cada frase. Para otras lenguas reconocidas o una detección dudosa, conserva el original. La detección se basa en el texto reconocido y puede equivocarse. El modo original funciona sin traducción.
 6. Pulsa **Detener micrófono** para terminar o cambiar ajustes. **Revertir** recupera la última configuración guardada. **Salir** cierra la aplicación y la sesión que inició.
 
+## Teclado y accesibilidad
+
+Con la ventana de ajustes activa, **Alt+P** muestra la vista previa con texto de ejemplo y **Ctrl+S** guarda el perfil. La capa de subtítulos nunca registra atajos globales. Los campos y los botones de selección tienen nombres accesibles. Qt anuncia por AT-SPI los cambios de estado de la ventana, sin leer en voz alta las conversaciones.
+
+En el modo bilingüe, el motor mantiene la detección abierta a todos sus idiomas. Solo se solicita una traducción si la transcripción aporta suficientes indicios de español o inglés. Si los parciales de la misma frase muestran idiomas distintos con suficiente confianza, se conserva la transcripción final de Fluid aunque hayas ocultado los parciales. Si Fluid omite palabras o confunde idiomas, la aplicación no puede recuperar el audio perdido a partir del texto.
+
 ## Si cambia la pantalla
 
 Al detectar y elegir un monitor, **Guardar** conserva su nombre. Si lo desconectas durante una sesión, la ventana avisa y espera a que vuelva sin enviar el texto al otro monitor. La captura sigue activa. Puedes detenerla desde la ventana o la bandeja. Si el compositor se reinicia, la biblioteca intenta reconectar hasta diez veces y recupera solo los subtítulos vigentes. Si el monitor ya falta al iniciar, vuelve a **Detectar monitores**, elige una salida disponible y guarda el cambio.

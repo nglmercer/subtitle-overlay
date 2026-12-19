@@ -11,7 +11,14 @@ from pathlib import Path
 from controls import Preferences
 from overlay import Overlay
 from PySide6.QtCore import QLockFile, QProcess, QProcessEnvironment, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter
+from PySide6.QtGui import (
+    QAccessible,
+    QAccessibleAnnouncementEvent,
+    QColor,
+    QIcon,
+    QKeySequence,
+    QPainter,
+)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication,
@@ -28,6 +35,19 @@ from sample import TRANSLATED, Sample, lines
 from settings import Settings, default_path
 
 from models import HERE
+
+
+class StatusLabel(QLabel):
+    """Announce state changes without moving focus or speaking caption content."""
+
+    def setText(self, text):
+        if text == self.text():
+            return
+        super().setText(text)
+        if self.isVisible() and QAccessible.isActive() and text:
+            announcement = QAccessibleAnnouncementEvent(self, text)
+            announcement.setPoliteness(QAccessible.AnnouncementPoliteness.Polite)
+            QAccessible.updateAccessibility(announcement)
 
 
 class Window(QWidget):
@@ -80,7 +100,7 @@ class Window(QWidget):
         font.setBold(True)
         title.setFont(font)
         heading.addWidget(title)
-        self.state = QLabel()
+        self.state = StatusLabel()
         heading.addWidget(self.state)
         header.addLayout(heading, 1)
         self.start = QPushButton()
@@ -104,15 +124,15 @@ class Window(QWidget):
             self.sample.setFixedHeight(72)
         root.addWidget(self.sample)
         root.addWidget(self.panel, 1)
-        self.notice = QLabel()
+        self.notice = StatusLabel()
         self.notice.setWordWrap(True)
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
         self.notice.setToolTip(str(path))
-        self.notice.setAccessibleName("Estado de la configuración")
         root.addWidget(self.notice)
         bar = QHBoxLayout()
         self.test = QPushButton("Vista previa")
         self.test.setToolTip("Mostrar un ejemplo en pantalla sin activar el micrófono")
+        self.test.setShortcut(QKeySequence("Alt+P"))
         self.test.clicked.connect(self.show_preview)
         bar.addWidget(self.test)
         bar.addStretch()
@@ -121,6 +141,7 @@ class Window(QWidget):
         bar.addWidget(self.undo)
         self.save = QPushButton("Guardar")
         self.save.setDefault(True)
+        self.save.setShortcut(QKeySequence.StandardKey.Save)
         self.save.clicked.connect(self.persist)
         bar.addWidget(self.save)
         self.exit_button = QPushButton("Salir")
@@ -189,6 +210,7 @@ class Window(QWidget):
     def refresh(self):
         prefs = self.panel.values()
         self.sample.prefs = prefs
+        self.sample.setAccessibleDescription(" ".join(text for text, _ in lines(prefs)))
         self.sample.update()
         dirty = prefs != self.saved
         idle = not self.task

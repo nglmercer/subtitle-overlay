@@ -6,6 +6,7 @@ import sys
 import time
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -57,11 +58,17 @@ try:
     window.panel.fields["placement"].setCurrentIndex(2)
     window.panel.fields["ttl_ms"].setValue(800)
     assert not window.start.isEnabled()
-    window.test.click()
-    assert window.preview and not window.task, window.notice.text()
+    if app.platformName() == "xcb":
+        # Bare Xvfb has no window manager to focus newly shown windows.
+        subprocess.run(["xdotool", "windowfocus", str(int(window.winId()))], check=True)
+    wait(window.isActiveWindow)
+    QTest.keyClick(window, Qt.Key.Key_P, Qt.KeyboardModifier.AltModifier)
+    wait(lambda: window.preview is not None)
+    assert not window.task, window.notice.text()
     wait(lambda: window.preview is None)
     assert not default_path().exists()
-    window.save.click()
+    QTest.keyClick(window, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    wait(default_path().is_file)
     saved = Settings.load(default_path())
     assert (
         saved.font_size == 37.5
