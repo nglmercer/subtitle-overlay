@@ -14,7 +14,7 @@ from websockets.asyncio.client import connect
 
 sys.path.insert(0, "examples/live-captions")
 import numpy as np
-from captions import direction
+from captions import LanguageHistory
 
 engine = runpy.run_path("examples/live-captions/live-captions")["engine"]
 
@@ -62,14 +62,19 @@ async def evaluate(folder, fluid_dir):
                     await audio.send(pcm[offset : offset + 8000].tobytes())
                 await audio.send(bytes(64000))
             finals = []
+            history = LanguageHistory()
+            routes = []
             while True:
                 event = json.loads(await asyncio.wait_for(events.recv(), 30))
                 if event.get("source") != source:
                     continue
                 if event.get("state") == "disconnected":
                     break
-                if event.get("state") == "final":
-                    finals.append(event)
+                if event.get("type") == "segment":
+                    route = history.observe(event)
+                    if event["state"] == "final":
+                        finals.append(event)
+                        routes.append(route)
             lang = row["lang"]
             reference = normalize(row["text"])
             hypothesis = normalize(" ".join(f["text"] for f in finals))
@@ -84,8 +89,7 @@ async def evaluate(folder, fluid_dir):
             ]:
                 stats[unit] += len(ref)
                 stats[unit + "_errors"] += distance(ref, hyp)
-            for final in finals:
-                route = direction(final)
+            for final, route in zip(finals, routes, strict=True):
                 if route or lang in {"en", "es"}:
                     print(
                         "sample",
@@ -94,9 +98,19 @@ async def evaluate(folder, fluid_dir):
                         final["lang"],
                         final["langConf"],
                         route,
+                        "asr_mean",
+                        round(
+                            sum(word["conf"] for word in final["words"])
+                            / max(1, len(final["words"])),
+                            3,
+                        ),
+                        "low_words",
+                        sum(word["conf"] < 0.5 for word in final["words"]),
                         flush=True,
                     )
                 stats["segments"] += 1
+                stats["unknown"] += final["lang"] == "und"
+                stats["mixed_spans"] += len(final["spans"]) > 1
                 if route:
                     stats["translated"] += 1
                 if lang in {"es", "en"}:
@@ -111,6 +125,15 @@ async def evaluate(folder, fluid_dir):
                 print(index + 1, lang, flush=True)
     print(confusion)
     print(stats)
+    for key, num, den in [
+        ("WER", "words_errors", "words"),
+        ("CER", "chars_errors", "chars"),
+        ("precision", "correct", "translated"),
+        ("recall", "correct", "eligible"),
+        ("false_route_rate", "false_positive", "other"),
+        ("unknown_rate", "unknown", "segments"),
+    ]:
+        print(key, round(stats[num] / stats[den], 5) if stats[den] else "n/a")
 
 
 if __name__ == "__main__":

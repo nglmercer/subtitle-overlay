@@ -132,6 +132,26 @@ class Session(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((root / "ctranslate2" / name).exists())
             self.assertEqual(list((root / "ctranslate2").iterdir()), [])
 
+    async def test_queue_coalesces_and_discards(self):
+        worker = Worker(
+            SimpleNamespace(models=Path("."), model="tiny"), "es-en", Mock()
+        )
+        # Cancel before the first event loop turn. No external process needed.
+        worker.task.cancel()
+        await asyncio.gather(worker.task, return_exceptions=True)
+        for i in range(30):
+            worker.submit({"key": "one", "revision": i})
+        worker.submit({"key": "two", "revision": 31})
+        self.assertEqual((await worker.take())["revision"], 29)
+        self.assertEqual(worker.dropped, 0)
+        worker.discard("two")
+        self.assertFalse(worker.pending)
+        future = asyncio.create_task(worker.take())
+        await asyncio.sleep(0)
+        self.assertFalse(future.done())
+        worker.submit({"key": "three", "revision": 32})
+        self.assertEqual((await asyncio.wait_for(future, 1))["revision"], 32)
+
     async def test_worker_crash_then_resume(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -168,6 +188,7 @@ for raw in sys.stdin.buffer:
                         {
                             "text": text,
                             "revision": index,
+                            "key": str(index),
                             "deadline": time.monotonic()
                             + (1.5 if text == "stall" else 12),
                         }

@@ -6,7 +6,7 @@ A standalone Linux application that reads a microphone, transcribes with Fluid S
 
 See the [illustrated guide in Spanish](../../docs/DESKTOP.md). For the GUI, install `requirements-gui.txt` in place of `requirements.txt` in the setup below. Launch with `.venv/bin/python examples/live-captions/live-captions-gui`. The tray can open settings, preview text, start or stop capture, and exit. Use **Salir** to stop and quit when the tray is available. Closing the settings window keeps a tray session running.
 
-The GUI saves [TOML preferences](config.example.toml) under `$XDG_CONFIG_HOME/subtitle-overlay/config.toml`, typically `~/.config/subtitle-overlay/config.toml`. Use `--config PATH` with either entry point to select a profile. Explicit CLI options override that profile for one invocation. Use `--no-config` on the CLI to skip it. External connections, input files and capture activation are session-only.
+In the settings window **Alt+P** starts the preview and **Ctrl+S** saves. The GUI saves [TOML preferences](config.example.toml) under `$XDG_CONFIG_HOME/subtitle-overlay/config.toml`, typically `~/.config/subtitle-overlay/config.toml`. Use `--config PATH` with either entry point to select a profile. Explicit CLI options override that profile for one invocation. Use `--no-config` on the CLI to skip it. External connections, input files and capture activation are session-only.
 
 A saved monitor name follows the connector when it returns with a different display ID. The GUI shows a notice if the monitor disappears while capture continues. The overlay can reconnect after a brief compositor restart when its endpoint remains available. See [the library contract](../../docs/LIBRARY.md#output-identity-and-recovery). A desktop logout may terminate the entire application.
 
@@ -92,11 +92,13 @@ Fluid Speech Pro internally recognizes language to transcribe but does not expor
 | mixed, all spans reliable | original only with protocol v1. Per-span translation needs additional evidence |
 | mixed with uncertain boundaries | original only for unsafe spans or entire segment |
 
-For mixed output label each translated span with its destination language if necessary; keep the original row intact. A Spanish target row and an English target row may contain different spans depending on source direction; default mixed display shows the translated/preserved sequence in spoken order. Translation requires real validated test cases for mixed sentences and should initially be disabled for mixed segments until reliable span confidence is available.
+The client verifies both the language margin and mean word confidence using the [v1 routing policy](../../docs/MODELS.md). A mixed partial or conflicting reliable language labels for the same ID suppress further translation even with `--no-partials`. The final text comes directly from Fluid. Recognition errors or missed language switches can still affect the result.
 
 ### Partials, finals and ordering
 
-Maintain keyed caption records (connection generation, source, segment ID); assign increasing revisions locally for changed events. Display original partial updates immediately. Default translation submits finals only; optional experimental stable-prefix translation waits for sustained stable words and suppresses frequent updates. Final replaces partial, duplicate finals are idempotent, and late partials cannot overwrite a final. Submit jobs with key, revision, source hash, direction and target. Apply only if all match current state and TTL is still valid. A late result may update its own still-visible row; it cannot replace newer captions. Clear and hide cancel pending visual updates. Expired jobs are dropped. Use a bounded latest-work scheduler with per-direction warm workers and a deadline; maintain final ordering and never block the capture path. On ASR loss, keep final rows until expiry and clear partials. When MT fails, show original and emit an asynchronous status.
+The client assigns increasing revisions to changed events for each source, connection and segment ID. It discards partials with older end times. A final replaces its partial and suppresses duplicates and late partials using the last 512 completed IDs. On reconnect the client removes partials and lets visible finals expire or be displaced within the two available caption slots.
+
+By default only final text is translated. The experimental stable-prefix option waits for four stable words and then two more per update. A prefix can appear before a later language switch becomes apparent. Each direction has a warm worker and up to four waiting jobs. A new revision removes its obsolete queued job. Replies must match the job metadata, current revision and original deadline. A late reply cannot restore removed text or extend its lifetime. If translation fails, the original stays visible.
 
 ## CLI
 

@@ -28,38 +28,46 @@ phrases = [
         "Bonjour à tous, aujourd'hui nous parlons français et nous allons tester les sous titres.",
     ),
 ]
-with (
-    tempfile.TemporaryDirectory() as directory,
-    wave.open(str(target / "fixture.wav"), "wb") as output,
-):
-    output.setnchannels(1)
-    output.setsampwidth(2)
-    output.setframerate(16000)
-    for index, (voice, text) in enumerate(phrases):
-        clip = Path(directory) / (voice + ".wav")
-        sp.run(
-            ["espeak-ng", "-v", voice, "-s", "155", "-w", clip, text],
-            env=env,
-            check=True,
-        )
-        audio = sp.check_output(
-            [
-                "ffmpeg",
-                "-nostdin",
-                "-v",
-                "error",
-                "-i",
-                clip,
-                "-ar",
-                "16000",
-                "-ac",
-                "1",
-                "-f",
-                "s16le",
-                "pipe:1",
-            ]
-        )
-        if index:
-            output.writeframes(bytes(48000))
-        output.writeframes(audio)
-print(target / "fixture.wav")
+
+
+def synthesize(voice, text, directory):
+    clip = Path(directory) / (voice + ".wav")
+    sp.run(
+        ["espeak-ng", "-v", voice, "-s", "155", "-w", clip, text],
+        env=env,
+        check=True,
+    )
+    audio = sp.check_output(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-i",
+            clip,
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ]
+    )
+    return audio
+
+
+if __name__ == "__main__":
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        wave.open(str(target / "fixture.wav"), "wb") as output,
+    ):
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(16000)
+        for index, (voice, text) in enumerate(phrases):
+            audio = synthesize(voice, text, directory)
+            if index:
+                output.writeframes(bytes(48000))
+            output.writeframes(audio)
+    print(target / "fixture.wav")

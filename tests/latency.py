@@ -60,14 +60,57 @@ class Probe(Overlay):
                 self.stamps[index] = (received, clock())
 
 
-async def play(url, pcm, start):
+def usage():
+    """Aggregate this probe and the ASR and MT subprocesses it launched."""
+    root = Path("/proc/self")
+    children = (root / "task" / str(os.getpid()) / "children").read_text().split()
+    cpu = rss = gpu = 0
+    clients = set()
+    for path in [root, *(Path("/proc") / pid for pid in children)]:
+        stat = (path / "stat").read_text().rsplit(")", 1)[1].split()
+        cpu += int(stat[11]) + int(stat[12])
+        rss += int(stat[21])
+        for fd in (path / "fd").iterdir():
+            try:
+                if not str(fd.readlink()).startswith("/dev/dri/render"):
+                    continue
+                fields = dict(
+                    line.split(":", 1)
+                    for line in (path / "fdinfo" / fd.name).read_text().splitlines()
+                    if ":" in line
+                )
+            except FileNotFoundError:
+                continue
+            client = fields.get("drm-client-id")
+            if client and client not in clients:
+                clients.add(client)
+                gpu += sum(
+                    int(value.split()[0])
+                    for key, value in fields.items()
+                    if key.startswith("drm-engine-") and value.endswith(" ns")
+                )
+    return (
+        cpu / os.sysconf("SC_CLK_TCK"),
+        rss * os.sysconf("SC_PAGE_SIZE") / 2**20,
+        gpu / 1e9,
+        len(clients),
+    )
+
+
+async def play(url, pcm, start, repeat):
     async with connect(
         url.removesuffix("events") + "audio?source=mic", proxy=None
     ) as audio:
-        for offset in range(0, len(pcm), 800):
-            block = pcm[offset : offset + 800]
-            await asyncio.sleep(max(0, start + (offset + len(block)) / 16000 - clock()))
-            await audio.send(block.tobytes())
+        for i in range(repeat):
+            for offset in range(0, len(pcm), 800):
+                block = pcm[offset : offset + 800]
+                await asyncio.sleep(
+                    max(
+                        0,
+                        start + (i * len(pcm) + offset + len(block)) / 16000 - clock(),
+                    )
+                )
+                await audio.send(block.tobytes())
 
 
 async def measure(args):
@@ -86,7 +129,7 @@ async def measure(args):
     edges = np.flatnonzero(np.abs(clip) > 10 ** (-35 / 20))
     cuts = np.split(edges, np.flatnonzero(np.diff(edges) > 16000 * 0.9) + 1)
     assert len(cuts) == 3, "expected three utterances"
-    pcm = np.tile(np.concatenate([clip, np.zeros(32000, dtype="<f4")]), args.repeat)
+    pcm = np.concatenate([clip, np.zeros(32000, dtype="<f4")])
     times = [
         (
             (i * (len(clip) + 32000) + c[0]) / 16000,
@@ -101,6 +144,7 @@ async def measure(args):
     prefs.engine = None
     prefs.source = "mic"
     prefs.metrics = False
+    cold = clock()
     overlay = Probe(prefs)
     captions = Captions(prefs, overlay)
     rows = []
@@ -110,10 +154,37 @@ async def measure(args):
             assert hello["version"] == 1 and hello["config"]["allowedLangs"] is None
             captions.multilingual = True
             start = clock() + 1
-            task = asyncio.create_task(play(url, pcm, start))
+            task = asyncio.create_task(play(url, pcm, start, args.repeat))
+            last = clock()
+            if args.observe:
+                cpu, _, gpu, _ = usage()
+                print("startup_to_hello_s", round(last - cold, 3), flush=True)
             partial = None
-            while clock() < start + len(pcm) / 16000 + 6:
+            while clock() < start + args.repeat * len(pcm) / 16000 + 6:
                 overlay.poll()
+                if args.observe and clock() - last >= args.observe:
+                    now = clock()
+                    current, rss, engines, clients = usage()
+                    print(
+                        json.dumps(
+                            {
+                                "elapsed": round(now - start, 2),
+                                "rss_mib": round(rss, 2),
+                                "cpu_pct": round(
+                                    100 * (current - cpu) / (now - last), 2
+                                ),
+                                "gpu_engine_seconds": round(engines - gpu, 4),
+                                "drm_clients": clients,
+                                "finals": len(rows),
+                                "bilingual": len(overlay.stamps),
+                                "drops": sum(
+                                    w.dropped for w in captions.workers.values()
+                                ),
+                            }
+                        ),
+                        flush=True,
+                    )
+                    cpu, gpu, last = current, engines, now
                 if task.done():
                     task.result()
                 try:
@@ -154,6 +225,13 @@ async def measure(args):
             values["mt_including_queue"].append(translated - final)
             values["render"].append(submitted - translated)
             values["bilingual"].append(submitted - start - end)
+    print(
+        "finals",
+        len(rows),
+        "queue_drops",
+        sum(w.dropped for w in captions.workers.values()),
+        flush=True,
+    )
     for name, samples in values.items():
         p95 = sorted(samples)[math.ceil(len(samples) * 0.95) - 1]
         print(
@@ -173,4 +251,10 @@ if __name__ == "__main__":
     parser.add_argument("file", type=Path)
     parser.add_argument("--repeat", type=int, default=10)
     parser.add_argument("--partial-ms", type=int, default=600)
+    parser.add_argument(
+        "--observe",
+        type=int,
+        default=0,
+        help="sample client and workers every N seconds",
+    )
     asyncio.run(measure(parser.parse_args()))
