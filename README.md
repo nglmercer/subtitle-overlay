@@ -2,7 +2,7 @@
 
 Passive Unicode captions for Linux. The Rust library draws text over composited X11 and Wayland applications without taking keyboard focus or occupying the input region. The optional **Live Captions** desktop client transcribes speech locally, translates Spanish and English in both directions and displays other transcripts unchanged.
 
-[Guía en español](docs/DESKTOP.md) · [Rust API and C ABI](docs/LIBRARY.md) · [Compatibility](docs/BACKENDS.md) · [Results](docs/RESULTS.md)
+[Guía en español](docs/DESKTOP.md) · [Rust API and C ABI](docs/LIBRARY.md) · [Compatibility](docs/BACKENDS.md) · [Results](docs/RESULTS.md) · [Performance](docs/PERFORMANCE.md)
 
 ## Try the library
 
@@ -45,7 +45,7 @@ target/release/live-captions gui
 3. Choose **Auto**, **EN** or **ES** in the sidebar. The window and tray change language immediately, independently of speech detection. **Save changes** (**Ctrl+S**) keeps the choice. External edits to the TOML profile reload automatically.
 4. Click **Start microphone** when ready. The two meters track recognition and translation separately. **Ctrl+1** through **Ctrl+4** open Voice, Display, Text style and Models. After changing translator size, use **Models → Prepare models** with the microphone off.
 
-The desktop probes the local [Fluid Vulkan installation](docs/MODELS.md#optional-vulkan-speech) on each capture start and falls back to ONNX on CPU automatically. Speech and both translation directions load concurrently. Short greetings and common replies can use the built-in dictionary. Translation models and voice activity detection run through ONNX Runtime.
+The desktop tries the local [Fluid Vulkan installation](docs/MODELS.md#optional-vulkan-speech) first and falls back to ONNX on CPU automatically. After you start the microphone, audio segmentation runs while speech and both translation directions load. Stopping releases the microphone. The desktop keeps compatible models in memory for 20 seconds for quick restarts. Short greetings and common replies can use the built-in dictionary. Translation models and voice activity detection run through ONNX Runtime.
 
 See the [CLI and offline usage](examples/live-captions/README.md) and [example TOML](examples/live-captions/config.example.toml). The app uses GTK4 via gtk-rs, StatusNotifierItem via ksni and ONNX Runtime via ort. No separate speech service or interpreter is needed.
 

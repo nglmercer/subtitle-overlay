@@ -1,5 +1,7 @@
 # Validation report
 
+For the latest measurements against `3d00f66`, see [startup, CPU use, translation and short speech](PERFORMANCE.md). The tables below record earlier stages on the same host.
+
 The desktop client migrated to Rust and ONNX Runtime. These checks were performed on CachyOS x86-64, AMD BC-250, Rust 1.100.1, GTK 4.24 and ONNX Runtime 1.32.0. The ONNX sessions used the CPU. The [earlier validation report](https://github.com/nglmercer/subtitle-overlay/blob/9f40066/docs/RESULTS.md) covers a different speech pipeline. Its one-hour concurrent measurements, microphone run and translation review cannot establish performance or quality for the current application.
 
 ## Current client

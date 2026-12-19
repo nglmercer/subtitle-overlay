@@ -4,8 +4,34 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{Read, Write},
+    os::unix::fs::MetadataExt,
     path::Path,
 };
+
+// Only for deciding whether an already loaded engine can be reused. Never
+// authorize loading a new model on the basis of metadata alone.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Revision(Vec<(u64, u64, u64, i64, i64)>);
+
+impl Revision {
+    pub fn of(root: &Path, prefix: &str) -> Option<Self> {
+        Self::new(
+            root,
+            artifacts(prefix).map(|(name, size, _, _)| (name, size)),
+        )
+    }
+    pub fn new(root: &Path, files: impl IntoIterator<Item = (&'static str, u64)>) -> Option<Self> {
+        let files: Option<Vec<_>> = files
+            .into_iter()
+            .map(|(name, size)| {
+                let m = root.join(name).metadata().ok()?;
+                (m.is_file() && m.len() == size)
+                    .then(|| (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec()))
+            })
+            .collect();
+        files.filter(|v| !v.is_empty()).map(Self)
+    }
+}
 
 /// Check the pinned artifacts before publishing a download. Keep any working
 /// file until its replacement has been verified in the same directory.

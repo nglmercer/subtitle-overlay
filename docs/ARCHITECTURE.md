@@ -47,7 +47,7 @@ Use monotonic time for display expiry. Never compare audio device elapsed second
 
 Bound image allocations, queue length, active captions, text size and glyph caches. Use checked arithmetic for dimensions and strides. Avoid holding a native buffer while another component writes it. Handle repeated configure and disconnect during teardown. The library provides no input listeners for user events. Only display lifecycle and presentation events are consumed.
 
-The Rust client uses separate audio, recognition and translation threads. They communicate through bounded queues. GTK stays on the main thread. Each capture generation owns an event receiver, so replacing a session disconnects stale responses. Model downloads run only on explicit preparation. The tray uses StatusNotifierItem over D-Bus.
+The Rust client uses separate audio, recognition and translation threads. They communicate through bounded queues. GTK stays on the main thread. Each capture generation owns an event receiver, so replacing a session disconnects stale responses. Segmentation starts during model loading. Finals apply backpressure to the two-slot audio queue, with cancellation checks even while the queue is full. A desktop-only cache serializes successive sessions on worker threads. It retains compatible, fully loaded models for 20 seconds after a normal stop. The GTK timer checks expiry without blocking and drops expired sessions off the UI thread. VAD, queues, language evidence and caption IDs are local to a capture. Model downloads run only on explicit preparation. The tray uses StatusNotifierItem over D-Bus.
 
 ## Desktop state and localization
 

@@ -1,4 +1,5 @@
 mod translation;
+mod warm;
 use crate::{
     audio::{self, Segment},
     config::Config,
@@ -18,6 +19,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+pub use warm::Cache;
 
 /// The UI responds to phase changes independently of localized labels.
 #[derive(Debug)]
@@ -127,13 +129,22 @@ impl Session {
             (cfg.mode != "original").then(|| cfg.model.clone());
     }
     pub fn start(cfg: Config, path: Option<PathBuf>) -> Self {
+        Self::start_cached(cfg, path, None)
+    }
+    pub fn start_cached(cfg: Config, path: Option<PathBuf>, cache: Option<Cache>) -> Self {
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let abort = stop.clone();
         let settings = Arc::new(Settings::new(&cfg));
         let live = settings.clone();
         let job = thread::spawn(move || {
-            let result = run(cfg, path, &tx, &abort, &live);
+            let execute =
+                |engines: &mut warm::Engines| run(&cfg, path, &tx, &abort, &live, engines);
+            let result = if let Some(cache) = cache {
+                cache.with_models(&cfg, &abort, execute)
+            } else {
+                execute(&mut warm::Engines::default())
+            };
             let _ = tx.send(Event::End(result));
         });
         #[cfg(not(feature = "desktop"))]
@@ -155,14 +166,38 @@ struct Request {
     deadline: Instant,
 }
 
+// Keep lossless backpressure for finals while allowing Stop to release the
+// audio source even if the recognizer is still loading or stalled.
+fn send_final(
+    tx: &mpsc::SyncSender<Segment>,
+    mut segment: Segment,
+    active: impl Fn() -> bool,
+) -> bool {
+    while active() {
+        match tx.try_send(segment) {
+            Ok(()) => return true,
+            Err(mpsc::TrySendError::Disconnected(_)) => return false,
+            Err(mpsc::TrySendError::Full(s)) => {
+                segment = s;
+                thread::sleep(Duration::from_millis(4));
+            }
+        }
+    }
+    false
+}
+
 fn run(
-    cfg: Config,
+    cfg: &Config,
     file: Option<PathBuf>,
     tx: &Sender<Event>,
     stop: &AtomicBool,
     live: &Settings,
+    engines: &mut warm::Engines,
 ) -> Result<()> {
     let active = || !stop.load(Ordering::Acquire);
+    if !active() {
+        return Ok(());
+    }
     progress(
         tx,
         true,
@@ -174,31 +209,26 @@ fn run(
     thread::scope(|scope| -> Result<()> {
         let (send_mt, mt) = mpsc::sync_channel::<Request>(2);
 
-        let worker = scope.spawn(|| translation::serve(&env, &cfg, live, tx, mt, active));
-        let mut gpu = None;
-        let mut cpu = None;
-        let fallback = |err: &anyhow::Error| {
-            let _ = tx.send(Event::Speech(SpeechStatus::CpuFallback(err.to_string())));
-        };
-        if cfg.speech_device == "vulkan" {
-            crate::models::check(&cfg.models, "onnx/fluid/silero_vad.onnx")?;
-            progress(tx, true, tr("Preparing Vulkan", "Preparando Vulkan"), None);
-            match crate::vulkan::Worker::start() {
-                Ok(worker) => gpu = Some(worker),
-                Err(err) => fallback(&err),
+        let warm::Engines {
+            gpu,
+            cpu,
+            speech_revision,
+            translation,
+        } = engines;
+        let worker =
+            scope.spawn(|| translation::serve(&env, cfg, live, tx, mt, active, translation));
+        // Start segmentation while the large models are still loading. The
+        // bounded channel holds at most two complete utterances. An early
+        // return from startup must stop capture even in complete silence.
+        struct Cancel<'a>(&'a AtomicBool);
+        impl Drop for Cancel<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
             }
         }
-        if gpu.is_none() {
-            cpu = Some(crate::speech::load(&cfg, &env)?);
-        }
-        let backend = |using_gpu| if using_gpu { "Vulkan" } else { "CPU" };
-        let _ = tx.send(Event::Speech(SpeechStatus::Ready(backend(gpu.is_some()))));
-        if !active() {
-            return Ok(());
-        }
+        let _cancel = Cancel(stop);
         let (send_audio, audio) = mpsc::sync_channel::<Segment>(2);
         let env = &env;
-        let cfg = &cfg;
         let outstanding = &pending;
         let replay = file.is_some();
         let capture = scope.spawn(move || {
@@ -208,7 +238,7 @@ fn run(
                 }
                 if segment.complete {
                     outstanding.fetch_add(1, Ordering::AcqRel);
-                    return send_audio.send(segment).is_ok();
+                    return send_final(&send_audio, segment, active);
                 }
                 if outstanding
                     .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed)
@@ -231,7 +261,37 @@ fn run(
                 },
             )
         });
-        let detector = Detector::load(&cfg.models).unwrap_or_default();
+        let fallback = |err: &anyhow::Error| {
+            let _ = tx.send(Event::Speech(SpeechStatus::CpuFallback(err.to_string())));
+        };
+        if !active() {
+            return Ok(());
+        }
+        if cfg.speech_device == "vulkan" && gpu.is_none() {
+            progress(tx, true, tr("Preparing Vulkan", "Preparando Vulkan"), None);
+            match crate::vulkan::Worker::start() {
+                Ok(worker) => {
+                    *cpu = None;
+                    *gpu = Some(worker);
+                    *speech_revision = crate::vulkan::revision();
+                }
+                Err(err) => fallback(&err),
+            }
+        }
+        if !active() {
+            return Ok(());
+        }
+        if gpu.is_none() && cpu.is_none() {
+            *cpu = Some(crate::speech::load(cfg, env)?);
+            *speech_revision = crate::models::Revision::of(&cfg.models, "onnx/fluid/");
+        }
+        let backend = |using_gpu| if using_gpu { "Vulkan" } else { "CPU" };
+        let _ = tx.send(Event::Speech(SpeechStatus::Ready(backend(gpu.is_some()))));
+        if !active() {
+            return Ok(());
+        }
+        let detector = std::cell::OnceCell::new();
+        let detector = || detector.get_or_init(|| Detector::load(&cfg.models).unwrap_or_default());
         let mut id = 1;
         let mut previous = None;
         let mut mixed = false;
@@ -263,9 +323,14 @@ fn run(
                     match worker.transcribe(&segment.pcm) {
                         Ok(text) => return Ok(text),
                         Err(err) => {
-                            gpu = None;
+                            *gpu = None;
+                            if !active() {
+                                return Ok(String::new());
+                            }
                             fallback(&err);
-                            cpu = Some(crate::speech::load(cfg, env)?);
+                            *cpu = Some(crate::speech::load(cfg, env)?);
+                            *speech_revision =
+                                crate::models::Revision::of(&cfg.models, "onnx/fluid/");
                             let _ = tx.send(Event::Speech(SpeechStatus::Ready("CPU")));
                         }
                     }
@@ -301,15 +366,15 @@ fn run(
                 let mut direction = None;
                 let mut direct = None;
                 if segment.complete && live.model().is_some() {
-                    match detector.resolve(&text, previous, mixed) {
+                    match detector().resolve(&text, previous, mixed) {
                         Ok((pair, translated)) => {
                             direction = Some(pair);
                             direct = translated;
                         }
                         Err(reason) => progress(tx, false, reason, Some(0.)),
                     }
-                } else if !segment.complete {
-                    if let Some(lang) = detector.partial(&text) {
+                } else if !segment.complete && live.model().is_some() {
+                    if let Some(lang) = detector().partial(&text) {
                         mixed |= previous.is_some_and(|p| p != lang);
                         previous = Some(lang);
                     }
@@ -381,6 +446,24 @@ mod evaluation {
     use super::*;
 
     #[test]
+    fn full_queue_still_observes_stop() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let phrase = || Segment {
+            pcm: vec![0.; 512],
+            complete: true,
+        };
+        assert!(send_final(&tx, phrase(), || true));
+        let attempts = AtomicUsize::new(0);
+        assert!(!send_final(&tx, phrase(), || attempts
+            .fetch_add(1, Ordering::Relaxed)
+            < 2));
+        assert_eq!(attempts.load(Ordering::Relaxed), 3);
+        assert!(rx.try_recv().is_ok());
+        drop(rx);
+        assert!(!send_final(&tx, phrase(), || true));
+    }
+
+    #[test]
     #[ignore = "requires prepared models, ONNX Runtime and an ES/EN/FR CAPTIONS_WAV"]
     fn restart_translation_only() -> Result<()> {
         let path = PathBuf::from(std::env::var("CAPTIONS_WAV")?);
@@ -389,11 +472,26 @@ mod evaluation {
             speech_device: "cpu".into(),
             ..Config::default()
         };
-        for _ in 0..2 {
-            let session = Session::start(cfg.clone(), Some(path.clone()));
+        let cache = Cache::default();
+        let mut reference = None;
+        for pass in 0..3 {
+            let mut outputs = Vec::new();
+            let start = Instant::now();
+            let session = Session::start_cached(
+                cfg.clone(),
+                Some(path.clone()),
+                (pass < 2).then(|| cache.clone()),
+            );
             let mut captions = Vec::new();
+            let mut ready = [false; 2];
+            let mut reported = false;
             loop {
                 match session.rx.recv_timeout(Duration::from_secs(60))? {
+                    Event::Speech(SpeechStatus::Ready("CPU")) => ready[0] = true,
+                    Event::Models {
+                        enabled: true,
+                        count: 2,
+                    } => ready[1] = true,
                     Event::Translated(id, text) => {
                         let caption = cfg.caption(
                             &id.to_string(),
@@ -402,11 +500,13 @@ mod evaluation {
                             Duration::from_secs(5),
                         )?;
                         assert_eq!(caption.text, text);
+                        outputs.push((id, text));
                         captions.push(id);
                     }
                     Event::Original(3, text, true, None) => {
                         let caption = cfg.caption("3", &text, None, Duration::from_secs(5))?;
                         assert_eq!(caption.text, text);
+                        outputs.push((3, text));
                         captions.push(3);
                     }
                     Event::End(result) => {
@@ -415,9 +515,30 @@ mod evaluation {
                     }
                     _ => {}
                 }
+                if !reported && ready == [true, true] {
+                    println!("pass={pass} both_ready_ms={}", start.elapsed().as_millis());
+                    reported = true;
+                }
             }
+            assert!(reported);
             captions.sort_unstable();
             assert_eq!(captions, [1, 2, 3]);
+            outputs.sort();
+            assert_eq!(&outputs, reference.get_or_insert_with(|| outputs.clone()));
+            if pass < 2 {
+                let mut check = cfg.clone();
+                if pass == 1 {
+                    check.model = "small".into();
+                }
+                cache.with_models(&check, &AtomicBool::new(false), |loaded| {
+                    assert!(loaded.cpu.is_some());
+                    assert_eq!(
+                        loaded.translation.models.len(),
+                        if pass == 0 { 2 } else { 0 }
+                    );
+                    Ok(())
+                })?;
+            }
         }
         Ok(())
     }

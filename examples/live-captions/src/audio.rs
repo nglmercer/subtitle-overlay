@@ -124,8 +124,13 @@ pub fn capture(
     mut emit: impl FnMut(Segment) -> bool,
     mut state: impl FnMut(SpeechStatus),
 ) -> Result<()> {
+    crate::models::check(&cfg.models, "onnx/fluid/silero_vad.onnx")?;
     let mut vad = Vad {
-        session: translate::session(env, &cfg.models.join("onnx/fluid/silero_vad.onnx"))?,
+        session: translate::OrtOptions {
+            threads: 1,
+            ..Default::default()
+        }
+        .session(env, &cfg.models.join("onnx/fluid/silero_vad.onnx"))?,
         state: [0.; 256],
         sample_rate: Tensor::from_array((Vec::<usize>::new(), vec![16000i64]))?,
         window: [0.; 576],
@@ -269,6 +274,61 @@ pub fn sources() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires local Silero and ONNX Runtime"]
+    fn vad_cadence() -> Result<()> {
+        use std::time::Instant;
+        let env = translate::runtime()?;
+        let cfg = Config::default();
+        crate::models::check(&cfg.models, "onnx/fluid/silero_vad.onnx")?;
+        let model = cfg.models.join("onnx/fluid/silero_vad.onnx");
+        let mut reference = None;
+        for (threads, spin) in [(2, true), (1, true), (2, false), (1, false)] {
+            let mut vad = Vad {
+                session: translate::OrtOptions {
+                    threads,
+                    spin,
+                    ..Default::default()
+                }
+                .session(&env, &model)?,
+                state: [0.; 256],
+                window: [0.; 576],
+                sample_rate: Tensor::from_array((Vec::<usize>::new(), vec![16000i64]))?,
+            };
+            let ticks = || -> Result<u64> {
+                let stat = std::fs::read_to_string("/proc/self/stat")?;
+                let fields = stat
+                    .rsplit_once(')')
+                    .unwrap()
+                    .1
+                    .split_whitespace()
+                    .collect::<Vec<_>>();
+                Ok(fields[11].parse::<u64>()? + fields[12].parse::<u64>()?)
+            };
+            let before = ticks()?;
+            let start = Instant::now();
+            let mut times = vec![];
+            let mut outputs = Vec::new();
+            for frame in 0..64 {
+                let t = Instant::now();
+                let p = vad.probability(&[0.; FRAME])?;
+                outputs.push(p >= 0.5);
+                times.push(t.elapsed().as_micros());
+                thread::sleep(
+                    Duration::from_millis((frame + 1) * 32).saturating_sub(start.elapsed()),
+                );
+            }
+            times.sort_unstable();
+            println!(
+                "vad threads={threads} spin={spin} median_us={} p95_us={} ticks={}",
+                times[32],
+                times[60],
+                ticks()? - before
+            );
+            assert_eq!(&outputs, reference.get_or_insert_with(|| outputs.clone()));
+        }
+        Ok(())
+    }
     #[test]
     fn no_silence_and_one_final() {
         let mut v = Endpoint::default();

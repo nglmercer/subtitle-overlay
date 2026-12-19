@@ -62,7 +62,19 @@ impl Detector {
     }
 
     pub fn partial(&self, text: &str) -> Option<Language> {
-        self.identify(text, 0.90)
+        // A shared phrase cannot serve as its own disambiguating evidence.
+        use crate::phrases::Match;
+        let hit = crate::phrases::classify(text);
+        if matches!(hit, Some(Match::NeedsSpanish(_))) {
+            return None;
+        }
+        let lang = self.identify(text, 0.90)?;
+        // An unaccented greeting may be mistaken for a different language.
+        // Inconclusive partials should neither authorize nor veto a final.
+        if matches!(hit, Some(Match::Direct(route, _)) if Some(route) != lang.direction()) {
+            return None;
+        }
+        Some(lang)
     }
 
     pub fn resolve(
@@ -74,7 +86,18 @@ impl Detector {
         if mixed {
             return Err(tr("Mixed languages · original", "Habla mixta · original"));
         }
-        if let Some((route, translated)) = crate::phrases::lookup(text) {
+        if let Some(hit) = crate::phrases::classify(text) {
+            use crate::phrases::Match;
+            let (route, translated) = match hit {
+                Match::Direct(route, text) => (route, text),
+                Match::NeedsSpanish(text) if earlier == Some(Language::Spanish) => ("es-en", text),
+                Match::NeedsSpanish(_) => {
+                    return Err(tr(
+                        "Language unclear · original",
+                        "Idioma incierto · original",
+                    ))
+                }
+            };
             if earlier.is_some_and(|lang| lang.direction() != Some(route)) {
                 return Err(tr("Mixed languages · original", "Habla mixta · original"));
             }
@@ -110,38 +133,125 @@ impl Detector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ES: &str =
+        "Buenos días a todos, hoy estamos hablando en español y queremos probar los subtítulos.";
+    const EN: &str =
+        "Good morning everyone. Today we are speaking English and testing the subtitles.";
+    const FR: &str =
+        "Bonjour à tous, aujourd'hui nous parlons français et nous allons tester les sous titres.";
+
+    // Exercise the worker's final decision with the same transcripts on both
+    // detectors. A route alone would miss regressions that bypass the dictionary.
     fn check_routes(detector: Detector) {
-        for (s, expected) in [
-            ("Buenos días a todos, hoy estamos hablando en español y queremos probar los subtítulos.", Some("es-en")),
-            ("Good morning everyone. Today we are speaking English and testing the subtitles.", Some("en-es")),
-            ("Bonjour à tous, aujourd'hui nous parlons français et nous allons tester les sous titres.", None),
-            ("Nós estamos falando português durante a transmissão de hoje.", None),
-            ("No", None),
-            ("Alex Morgan", None),
-            ("Estamos haciendo la prueba del micrófono and now we are going to speak English", None),
-        ] {
-            assert_eq!(detector.route(s, None).ok(), expected, "{s}");
+        let spanish = detector.partial(ES);
+        let english = detector.partial(EN);
+        let other = detector.partial(FR);
+        assert!(spanish == Some(Language::Spanish));
+        assert!(english == Some(Language::English));
+        assert!(other == Some(Language::Other));
+        for word in ["Hola", "Hello", "Sí", "No"] {
+            assert!(detector.partial(word).is_none(), "{word}");
         }
-        assert!(detector
-            .route(
-                "Today we are speaking English and testing the subtitles.",
-                Some(Language::Spanish)
-            )
-            .is_err());
+
+        // Alternate independent utterances, then replay each as a final after
+        // matching, conflicting and mixed fragments of the same utterance.
+        for (text, route, translation) in [
+            ("¡HOLA!", "es-en", "Hello!"),
+            ("Can you hear me?", "en-es", "¿Me escuchas?"),
+            ("Te escucho.", "es-en", "I can hear you."),
+            ("I can hear you.", "en-es", "Te escucho."),
+            ("¿Me escuchan?", "es-en", "Can you hear me?"),
+            ("  THANK   YOU! ", "en-es", "¡Gracias!"),
+            ("Sí.", "es-en", "Yes."),
+            ("You’re welcome.", "en-es", "De nada."),
+            ("Como estas", "es-en", "How are you?"),
+            ("I can't hear you.", "en-es", "No te escucho."),
+            ("Buenos dias", "es-en", "Good morning"),
+            ("Are we live?", "en-es", "¿Estamos en vivo?"),
+        ] {
+            let (same, opposite) = if route == "es-en" {
+                (spanish, english)
+            } else {
+                (english, spanish)
+            };
+            // Without accents, fastText alone can misclassify an identical
+            // partial ("Como estas" as Esperanto, "Buenos dias" as Portuguese).
+            for earlier in [None, same, detector.partial(text)] {
+                assert_eq!(
+                    detector.resolve(text, earlier, false),
+                    Ok((route, Some(translation.into()))),
+                    "{text}"
+                );
+            }
+            for earlier in [opposite, other] {
+                assert!(detector.resolve(text, earlier, false).is_err(), "{text}");
+            }
+            assert!(detector.resolve(text, same, true).is_err(), "{text}");
+        }
+
+        // These complete replies are also Portuguese. Even a confident
+        // Spanish prediction on the final alone must not override ambiguity.
+        for (text, translation) in [
+            ("de nada", "You're welcome"),
+            ("De nada.", "You're welcome."),
+            ("por favor", "Please"),
+            ("¡POR   FAVOR!", "Please!"),
+        ] {
+            // A repeated partial must not supply its own Spanish evidence.
+            assert!(detector.partial(text).is_none(), "{text}");
+            for earlier in [None, english, other] {
+                assert!(detector.resolve(text, earlier, false).is_err(), "{text}");
+            }
+            assert_eq!(
+                detector.resolve(text, spanish, false),
+                Ok(("es-en", Some(translation.into()))),
+                "{text}"
+            );
+            assert!(detector.resolve(text, spanish, true).is_err(), "{text}");
+        }
+
+        // A greeting prefix must leave the full sentence to the translator.
+        for (text, route, opposite) in [(ES, "es-en", english), (EN, "en-es", spanish)] {
+            assert_eq!(detector.resolve(text, None, false), Ok((route, None)));
+            assert!(detector.resolve(text, opposite, false).is_err());
+        }
+        for text in [
+            "",
+            "…?!",
+            "No.",
+            "Si",
+            "Sì",
+            "OK!",
+            "Hi-Fi",
+            "Hi5",
+            "H\u{435}llo", // Cyrillic е
+            "hola@example.com",
+            "Hello, 123!",
+            "Alex Morgan",
+            "Hi, Jill",
+            "Hola, hello.",
+            "Hello bonjour",
+            "Estamos haciendo la prueba del micrófono and now we are going to speak English",
+            FR,
+            "Ça va ?",
+            "Olá",
+            "Bom dia.",
+            "Nós estamos falando português durante a transmissão de hoje.",
+            "Grazie mille.",
+            "Hallo Welt!",
+            "Dzień dobry!",
+            "Привет, мир!",
+            "こんにちは 世界。",
+            "مرحبا بالعالم.",
+        ] {
+            assert!(detector.resolve(text, None, false).is_err(), "{text:?}");
+        }
     }
 
     #[test]
     fn offline_routes() {
-        let detector = Detector::default();
-        assert!(detector
-            .resolve("hola", Some(Language::English), false)
-            .is_err());
-        assert!(detector.resolve("hello", None, true).is_err());
-        assert_eq!(
-            detector.resolve("¡Hola!", None, false),
-            Ok(("es-en", Some("Hello!".into())))
-        );
-        check_routes(detector);
+        check_routes(Detector::default());
     }
 
     #[test]

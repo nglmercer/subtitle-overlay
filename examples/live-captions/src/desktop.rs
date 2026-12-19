@@ -120,6 +120,7 @@ struct State {
     mics: Vec<String>,
     monitors: Vec<String>,
     session: Option<Session>,
+    cache: engine::Cache,
     retiring: Vec<Session>,
     exiting: Option<Instant>,
     screen: Display,
@@ -129,7 +130,7 @@ struct State {
     redraw: bool,
     had_caption: bool,
     phase: Phase,
-    speech_backend: &'static str,
+    speech_backend: Option<&'static str>,
     loaded: Option<(bool, usize)>,
     tray: Option<ksni::blocking::Handle<Indicator>>,
     available: Rc<Cell<bool>>,
@@ -149,6 +150,20 @@ impl State {
         self.view.phase(phase);
         self.view.status.set_text(phase.status());
     }
+    fn speech_meter(&mut self) {
+        let meter = &mut self.view.meters[0];
+        match (self.phase, self.speech_backend) {
+            (Phase::Live, Some(device)) => meter.set(
+                &format!("{} · {}", device, tr("Listening", "Escuchando")),
+                Some(1.),
+            ),
+            (Phase::Live, None) => meter.set(
+                tr("Listening · loading Fluid", "Escuchando · cargando Fluid"),
+                None,
+            ),
+            _ => meter.set(self.phase.status(), None),
+        }
+    }
     fn meters(&mut self) {
         if self.phase == Phase::Off {
             for meter in &mut self.view.meters {
@@ -156,18 +171,7 @@ impl State {
             }
             return;
         }
-        if self.phase == Phase::Live {
-            self.view.meters[0].set(
-                &format!(
-                    "{} · {}",
-                    self.speech_backend,
-                    tr("Listening", "Escuchando")
-                ),
-                Some(1.),
-            );
-        } else {
-            self.view.meters[0].set(self.phase.status(), None);
-        }
+        self.speech_meter();
         if let Some((enabled, count)) = self.loaded {
             self.view.meters[1].set(
                 engine::model_status(enabled, count),
@@ -191,10 +195,14 @@ impl State {
         self.retire();
         self.screen = next;
         self.loaded = None;
-        self.speech_backend = "Fluid";
+        self.speech_backend = None;
         self.phase(Phase::Starting);
         self.meters();
-        self.session = Some(Session::start(cfg.clone(), None));
+        self.session = Some(Session::start_cached(
+            cfg.clone(),
+            None,
+            Some(self.cache.clone()),
+        ));
         if let Some(tray) = &self.tray {
             tray.update(|i| i.active = true);
         }
@@ -497,23 +505,26 @@ impl State {
                 Event::Speech(status) => {
                     match status {
                         SpeechStatus::Ready(backend) => {
-                            self.speech_backend = backend;
+                            self.speech_backend = Some(backend);
                             if self.phase == Phase::Live {
                                 self.view.status.set_text(self.phase.status());
                             }
                         }
-                        SpeechStatus::Listening => self.phase(Phase::Live),
+                        SpeechStatus::Listening => {
+                            self.phase(Phase::Live);
+                            self.speech_meter();
+                            continue;
+                        }
                         SpeechStatus::Reconnecting => self.phase(Phase::Reconnecting),
-                        SpeechStatus::CpuFallback(_) => self.view.status.set_text(tr(
-                            "Vulkan unavailable · preparing CPU",
-                            "Vulkan no disponible · preparando CPU",
-                        )),
+                        SpeechStatus::CpuFallback(_) => {
+                            self.speech_backend = None;
+                            self.view.status.set_text(tr(
+                                "Vulkan unavailable · preparing CPU",
+                                "Vulkan no disponible · preparando CPU",
+                            ));
+                        }
                     }
-                    let mut msg = status.message();
-                    if matches!(status, SpeechStatus::Listening) {
-                        msg = format!("{} · {msg}", self.speech_backend);
-                    }
-                    self.view.meters[0].set(&msg, status.fraction());
+                    self.view.meters[0].set(&status.message(), status.fraction());
                 }
                 Event::Models { enabled, count } => {
                     self.loaded = Some((enabled, count));
@@ -628,7 +639,7 @@ fn window(app: &gtk::Application, path: PathBuf) {
         onboarding: false,
         redraw: true,
         had_caption: false,
-        speech_backend: "Fluid",
+        speech_backend: None,
         window: window.clone(),
         tx,
         profile,
@@ -638,6 +649,7 @@ fn window(app: &gtk::Application, path: PathBuf) {
         phase: Phase::Off,
         loaded: None,
         session: None,
+        cache: engine::Cache::default(),
         retiring: Vec::new(),
         exiting: None,
         screen: Display::default(),
@@ -691,6 +703,7 @@ fn window(app: &gtk::Application, path: PathBuf) {
         tick += 1;
         if tick == 6 {
             tick = 0;
+            state.cache.expire();
             if state.downloads.is_none() {
                 if let Err(e) = state.reload(false) {
                     state.view.status.set_text(&format!(

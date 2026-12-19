@@ -14,15 +14,23 @@ pub(super) fn serve(
     tx: &Sender<Event>,
     mt: Receiver<Request>,
     active: impl Fn() -> bool,
+    cached: &mut super::warm::Pair,
 ) {
-    let mut pair = Vec::new();
-    let mut loaded = None;
-    let mut initialized = false;
+    let pair = &mut cached.models;
+    let mut loaded = cached.loaded.take();
+    let mut initialized = !pair.is_empty();
+    if initialized && loaded == live.model() {
+        let _ = tx.send(Event::Models {
+            enabled: true,
+            count: pair.len(),
+        });
+    }
     while active() {
         let target = live.model();
         if !initialized || loaded != target {
             initialized = true;
             pair.clear();
+            cached.revision = None;
             loaded = target;
             if let Some(name) = &loaded {
                 progress(
@@ -51,6 +59,7 @@ pub(super) fn serve(
                         Err(e) => progress(tx, false, format!("{direction} · {e}"), Some(0.)),
                     }
                 }
+                cached.revision = crate::models::Revision::of(&cfg.models, &format!("hf/{name}-"));
             }
             if loaded != live.model() {
                 continue;
@@ -66,7 +75,7 @@ pub(super) fn serve(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         if !active() {
-            return;
+            break;
         }
         if loaded != live.model() {
             let _ = tx.send(Event::Fallback(req.id));
@@ -121,4 +130,5 @@ pub(super) fn serve(
             );
         }
     }
+    cached.loaded = loaded;
 }

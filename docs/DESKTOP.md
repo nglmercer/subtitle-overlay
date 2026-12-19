@@ -28,13 +28,15 @@ Elige **Auto**, **EN** o **ES** en la barra lateral. La ventana y la bandeja cam
 
 ## Aceleración de voz
 
-Al iniciar el micrófono se preparan en paralelo el reconocimiento y los dos sentidos de la traducción. La aplicación intenta usar [Fluid GGUF y parakeet.cpp](MODELS.md#optional-vulkan-speech) con Vulkan. Si faltan o falla la GPU, usa CPU. Mantén preparados los modelos ONNX para el respaldo. El indicador **Voz** muestra el motor activo. La aceleración solo afecta a la voz.
+Al pulsar **Iniciar micrófono** se abre la entrada de audio mientras se preparan el reconocimiento y los dos sentidos de la traducción. La cola admite dos segmentos de voz mientras cargan los modelos. La primera traducción puede tardar unos segundos. La aplicación intenta usar [Fluid GGUF y parakeet.cpp](MODELS.md#optional-vulkan-speech) con Vulkan. Si faltan o falla la GPU, usa CPU. Mantén preparados los modelos ONNX para el respaldo. El indicador **Voz** muestra el motor activo. La aceleración solo afecta a la voz.
 
 La aplicación inicia un proceso local de Rust para aislar el controlador gráfico. Si falla, vuelve a procesar la misma frase con ONNX en CPU y sigue en CPU durante esa sesión. El primer cambio puede tardar unos segundos. Detén y reinicia la captura para volver a probar Vulkan. La opción antigua `speech_device` se ignora y desaparece al guardar.
 
+Al pulsar **Detener micrófono**, la aplicación cierra la captura y conserva los motores en memoria durante 20 segundos para acelerar el reinicio. La siguiente sesión empieza sin subtítulos pendientes y con un detector de voz nuevo. Si cambias de modelo o carpeta, se vuelven a cargar los motores afectados. Al cerrar con **Ctrl+Q** se liberan los recursos.
+
 ## Palabras cortas
 
-La aplicación reconoce saludos y respuestas completas, como «¡Hola!», «Gracias» o «Hello world», mediante un diccionario local. Si hay una coincidencia, el indicador muestra **Diccionario**. El texto ambiguo, como «No», puede quedar sin traducir. Si se oye una palabra equivocada, cambia a **Ambos idiomas** para revisar qué transcribió Fluid. El diccionario actúa sobre esa transcripción.
+La aplicación reconoce saludos y respuestas completas, como «¡Hola!», «¿Me escuchan?», «Can you hear me?» o «I can’t hear you», mediante un diccionario local. Si hay una coincidencia, el indicador muestra **Diccionario**. Se compara la frase completa y se conservan los acentos. Por ejemplo, «Sí» y «Si» se tratan de forma distinta. «No» puede quedar sin traducir. Como «De nada» y «Por favor» también existen en portugués, solo se traducen si un avance de la misma frase ya identificó español. En **Solo traducción** los avances están desactivados y estas dos expresiones se conservan en su idioma original. Si se oye una palabra equivocada, cambia a **Ambos idiomas** para revisar qué transcribió Fluid. El diccionario actúa sobre esa transcripción.
 
 ## Configuración y recarga
 

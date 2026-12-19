@@ -380,7 +380,9 @@ pub fn export(dir: &Path) -> Result<()> {
     file.read_exact(&mut header)?;
     let data: std::collections::BTreeMap<String, serde_json::Value> =
         serde_json::from_slice(&header)?;
+    let available = file.metadata()?.len().saturating_sub(n + 8);
     for name in ["encoder", "decoder"] {
+        let prefix = format!("model.{name}.");
         let mut g = Graph {
             name: name.into(),
             ..Default::default()
@@ -391,7 +393,7 @@ pub fn export(dir: &Path) -> Result<()> {
             let owned = if cross {
                 name == "encoder"
             } else {
-                key.starts_with(&format!("model.{name}."))
+                key.starts_with(&prefix)
             };
             if !owned
                 && key != "model.shared.weight"
@@ -402,9 +404,7 @@ pub fn export(dir: &Path) -> Result<()> {
             let h: Header = serde_json::from_value(v.clone())?;
             let [start, end] = h.data_offsets;
             ensure!(
-                h.dtype == "F32"
-                    && end > start
-                    && end <= file.metadata()?.len().saturating_sub(n + 8),
+                h.dtype == "F32" && end > start && end <= available,
                 "{} · {key}",
                 tr("Invalid model tensor", "Tensor de modelo no válido")
             );

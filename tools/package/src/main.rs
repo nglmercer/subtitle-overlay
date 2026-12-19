@@ -54,6 +54,7 @@ fn main() -> Result<()> {
         "examples/live-captions/models.tsv",
         "examples/live-captions/captions.svg",
         "examples/live-captions/src/phrases.rs",
+        "examples/live-captions/tests/short.tsv",
     ] {
         files.insert(name.into(), name.into());
     }

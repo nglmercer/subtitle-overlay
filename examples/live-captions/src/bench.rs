@@ -42,6 +42,9 @@ fn benchmark() -> Result<()> {
         Ok(fluid.transcribe_samples(pcm.clone(), 16000, 1, None)?.text)
     })?;
     drop(fluid);
+    if std::env::var_os("CAPTIONS_SPEECH_ONLY").is_some() {
+        return Ok(());
+    }
     for (direction, line) in [
         ("es-en", "Buenos días a todos, hoy estamos hablando en español y queremos probar los subtítulos."),
         ("en-es", "Good morning everyone. Today we are speaking English and testing the subtitles."),
@@ -104,6 +107,83 @@ fn translation_matrix() -> Result<()> {
             println!("{name} {route} load_ms={}", start.elapsed().as_millis());
             compare(name, route, |text| translator.translate(text))?;
         }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires prepared models and ONNX Runtime"]
+fn tuning() -> Result<()> {
+    use crate::translate::OrtOptions;
+    let cfg = Config::default();
+    let env = runtime()?;
+    let name = std::env::var("CAPTIONS_PRESET").unwrap_or(cfg.model);
+    let route = std::env::var("CAPTIONS_ROUTE").unwrap_or_else(|_| "es-en".into());
+    ensure!(matches!(name.as_str(), "tiny" | "small" | "base"));
+    ensure!(matches!(route.as_str(), "es-en" | "en-es"));
+    let baseline = OrtOptions {
+        threads: 2,
+        prepack: true,
+        spin: true,
+        pattern: true,
+    };
+    for (label, opt) in [
+        ("reference", baseline),
+        (
+            "1t",
+            OrtOptions {
+                threads: 1,
+                ..baseline
+            },
+        ),
+        (
+            "3t",
+            OrtOptions {
+                threads: 3,
+                ..baseline
+            },
+        ),
+        (
+            "4t",
+            OrtOptions {
+                threads: 4,
+                ..baseline
+            },
+        ),
+        (
+            "6t",
+            OrtOptions {
+                threads: 6,
+                ..baseline
+            },
+        ),
+        (
+            "no-spin",
+            OrtOptions {
+                spin: false,
+                ..baseline
+            },
+        ),
+        (
+            "no-pattern",
+            OrtOptions {
+                pattern: false,
+                ..baseline
+            },
+        ),
+        (
+            "no-prepack",
+            OrtOptions {
+                prepack: false,
+                ..baseline
+            },
+        ),
+        ("repeat", baseline),
+    ] {
+        let t = Instant::now();
+        let mut model = Translator::open_with(&env, &cfg.models, &name, &route, opt)?;
+        println!("{label} {name} {route} load_ms={}", t.elapsed().as_millis());
+        compare(label, &route, |line| model.translate(line))?;
     }
     Ok(())
 }

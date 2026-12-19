@@ -1,0 +1,25 @@
+clip	voice	class	route	spoken_text
+clip-01.wav	es-419	voice	es-en	¿Me escuchan?
+clip-02.wav	en-us	voice	en-es	Can you hear me?
+clip-03.wav	es	voice	es-en	Te escucho.
+clip-04.wav	en-gb	voice	en-es	I can hear you.
+clip-05.wav	es	control	es-en	¿Me escuchas?
+clip-06.wav	en-us	control	en-es	Thank you.
+clip-07.wav	es-419	control	es-en	Muchas gracias.
+clip-08.wav	en-us	control	en-es	You're welcome.
+clip-09.wav	es	control	es-en	Buenos días.
+clip-10.wav	en-gb	control	en-es	Good morning.
+clip-11.wav	es-419	control	es-en	Hasta mañana.
+clip-12.wav	en-us	control	en-es	See you tomorrow.
+clip-13.wav	pt-br	shared	null	De nada.
+clip-14.wav	es	shared	null	Por favor.
+clip-15.wav	pt-br	shared	null	Por favor.
+clip-16.wav	es-419	shared	null	De nada.
+clip-17.wav	en-us	ambiguous	null	No.
+clip-18.wav	it	ambiguous	null	Sì.
+clip-19.wav	fr-fr	other	null	Bonjour à tous.
+clip-20.wav	pt-br	other	null	Bom dia.
+clip-21.wav	it	other	null	Grazie mille.
+clip-22.wav	de	other	null	Guten Morgen.
+clip-23.wav	fr-fr	other	null	Merci beaucoup.
+clip-24.wav	pl	other	null	Dzień dobry.
