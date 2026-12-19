@@ -12,11 +12,15 @@ use smithay_client_toolkit::{
         },
         WaylandSurface,
     },
-    shm::{slot::SlotPool, Shm, ShmHandler},
+    shm::{
+        slot::{Slot, SlotPool},
+        Shm, ShmHandler,
+    },
 };
 use std::{
     collections::HashMap,
     os::fd::{AsFd, BorrowedFd},
+    sync::{Arc, Weak},
 };
 use wayland_client::{
     backend::WaylandError,
@@ -36,6 +40,7 @@ use wayland_protocols::wp::{
 type Key = (String, String);
 struct Surface {
     layer: LayerSurface,
+    last: Option<(Weak<Vec<u8>>, u32)>,
     configured: Option<(u32, u32)>,
     viewport: Option<WpViewport>,
     fractional: Option<WpFractionalScaleV1>,
@@ -66,6 +71,9 @@ pub struct Wayland {
     shell: LayerShell,
     scale: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
     pool: SlotPool,
+    // A slot outlives the surface if a compositor still holds its buffer.
+    in_flight: Vec<(Key, Slot)>,
+    deferred: bool,
     outputs: Vec<OutputInfo>,
     objects: HashMap<String, WlOutput>,
 }
@@ -102,6 +110,8 @@ impl Wayland {
             shell,
             scale,
             pool,
+            in_flight: Vec::new(),
+            deferred: false,
             outputs: vec![],
             objects: HashMap::new(),
         };
@@ -182,6 +192,7 @@ impl Wayland {
         Ok(Surface {
             layer,
             configured: None,
+            last: None,
             viewport,
             fractional,
         })
@@ -213,19 +224,40 @@ impl Backend for Wayland {
         if dirty {
             self.refresh()
         }
-        Ok(dirty)
+        let before = self.in_flight.len();
+        self.in_flight.retain(|(_, slot)| slot.has_active_buffers());
+        Ok(dirty || (self.deferred && self.in_flight.len() < before))
     }
     fn present(&mut self, frames: &[Frame]) -> Result<()> {
         self.state
             .surfaces
             .retain(|key, _| frames.iter().any(|f| key.0 == f.output && key.1 == f.id));
+        self.deferred = false;
+        let mut busy_bytes = self.in_flight.iter().map(|(_, s)| s.len()).sum::<usize>();
         for f in frames {
             let key = (f.output.clone(), f.id.clone());
             let new = !self.state.surfaces.contains_key(&key);
             if new {
                 self.state.surfaces.insert(key.clone(), self.create(f)?);
             }
-            let surface = &self.state.surfaces[&key];
+            let surface = self.state.surfaces.get_mut(&key).unwrap();
+            let pixels = Arc::downgrade(&f.pixels);
+            if surface
+                .last
+                .as_ref()
+                .is_some_and(|(last, margin)| last.ptr_eq(&pixels) && *margin == f.margin)
+            {
+                continue;
+            }
+            // Wait for release rather than growing the pool for every partial.
+            // The next dispatch will render only the latest unexpired snapshot.
+            if surface.configured.is_some()
+                && (self.in_flight.iter().filter(|(k, _)| k == &key).count() >= 2
+                    || busy_bytes + f.pixels.len().next_multiple_of(64) > 128 * 1024 * 1024)
+            {
+                self.deferred = true;
+                continue;
+            }
             let layer = &surface.layer;
             let wl = layer.wl_surface();
             let (w, h) = f.logical_size();
@@ -264,6 +296,10 @@ impl Backend for Wayland {
             // SlotPool may round the backing slot up for alignment.
             canvas[..f.pixels.len()].copy_from_slice(&f.pixels);
             buffer.attach_to(wl).map_err(native)?;
+            let slot = buffer.slot();
+            busy_bytes += slot.len();
+            self.in_flight.push((key, slot));
+            surface.last = Some((pixels, f.margin));
             wl.damage(0, 0, i32::MAX, i32::MAX);
             layer.commit();
         }
@@ -285,6 +321,7 @@ impl LayerShellHandler for State {
     ) {
         if let Some(s) = self.surfaces.values_mut().find(|s| &s.layer == layer) {
             if s.configured.replace(c.new_size) != Some(c.new_size) {
+                s.last = None;
                 self.dirty = true
             }
         }

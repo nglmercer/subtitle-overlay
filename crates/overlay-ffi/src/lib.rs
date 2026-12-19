@@ -143,7 +143,7 @@ pub unsafe extern "C" fn so_capabilities(
     guard(|| {
         let caps = handle.as_ref().ok_or(Error::Closed)?.overlay.capabilities();
         Ok(write(
-            &json!({"backend":caps.backend,"outputs":caps.outputs}).to_string(),
+            &json!({"backend":caps.backend,"generation":caps.generation,"connected":caps.connected,"outputs":caps.outputs}).to_string(),
             out,
             n,
         ))
@@ -168,6 +168,9 @@ pub unsafe extern "C" fn so_poll_event(
                     Event::Ready => json!({"type":"ready"}),
                     Event::Submitted(version) => json!({"type":"submitted","version":version}),
                     Event::OutputsChanged => json!({"type":"outputs_changed"}),
+                    Event::Disconnected { generation,error } => json!({"type":"disconnected","generation":generation,"message":error.to_string()}),
+                    Event::Reconnected(generation) => json!({"type":"reconnected","generation":generation}),
+                    Event::MissingGlyphs { output, id, count } => json!({"type":"missing_glyphs","output":output,"id":id,"count":count}),
                     Event::Closed => json!({"type":"closed"}),
                     Event::Failed(e) => json!({"type":"error","message":e.to_string()}),
                 }

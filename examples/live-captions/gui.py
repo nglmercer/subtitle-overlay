@@ -294,7 +294,7 @@ class Window(QWidget):
 
     def poll_preview(self):
         try:
-            self.preview.poll()
+            self.preview.poll(self.display_status)
         except RuntimeError as error:
             self.clear_preview()
             self.report(str(error))
@@ -355,6 +355,13 @@ class Window(QWidget):
         )
         self.status("Iniciando el motor…")
 
+    def display_status(self, available):
+        self.notice.setText(
+            "Pantalla recuperada."
+            if available
+            else "Pantalla no disponible. Se reanudarán los subtítulos al reconectar."
+        )
+
     def messages(self):
         while self.job.canReadLine():
             line = bytes(self.job.readLine()).decode(errors="replace").strip()
@@ -362,6 +369,8 @@ class Window(QWidget):
                 continue
             if line == "audio-ready":
                 self.status("●  Micrófono activo")
+            elif line in {"display-ready", "display-lost"}:
+                self.display_status(line == "display-ready")
             elif line == "reconnecting":
                 self.status("Reconectando…")
             elif self.task == "models" and line.startswith("Downloading"):
@@ -370,7 +379,11 @@ class Window(QWidget):
     def errors(self):
         # Drain without storing engine logs, paths to audio or transcripts.
         data = bytes(self.job.readAllStandardError())
-        if b"overlay error" in data:
+        if b"microphone unavailable" in data:
+            self.error = "Micrófono no disponible. Revisa la fuente de audio."
+        elif b"Unknown monitor" in data:
+            self.error = "Monitor no disponible. Actualiza la lista en Pantalla."
+        elif b"overlay error" in data:
             self.error = "No se pudo abrir la capa. Prueba Vista previa en Pantalla."
         elif b"Translation unavailable" in data:
             self.notice.setText(

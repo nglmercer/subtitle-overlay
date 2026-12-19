@@ -102,7 +102,7 @@ impl Backend for Gnome {
                     Placement::TopCenter => f.margin,
                     Placement::Center => output.height.saturating_sub(h) / 2,
                 } as i32;
-            batch.push((x, y, w, h, f.width, f.height, &f.pixels));
+            batch.push((x, y, w, h, f.width, f.height, f.pixels.as_slice()));
         }
         Self::proxy(&self.connection)?
             .call("Present", &(batch,))

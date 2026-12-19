@@ -35,6 +35,8 @@ pub enum OutputTarget {
     All,
     Primary,
     Id(String),
+    /// Follow a named connector across output removal or a new display connection.
+    Name(String),
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -55,6 +57,7 @@ impl OutputInfo {
             OutputTarget::All => true,
             OutputTarget::Primary => self.primary,
             OutputTarget::Id(id) => id == &self.id,
+            OutputTarget::Name(name) => name == &self.name,
         }
     }
 }
@@ -67,7 +70,7 @@ pub enum Placement {
     #[default]
     BottomCenter,
 }
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Alignment {
     Left,
@@ -76,7 +79,7 @@ pub enum Alignment {
     Right,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Overflow {
     #[default]
@@ -85,7 +88,7 @@ pub enum Overflow {
 }
 
 /// Colors are straight alpha 0xAARRGGBB. All sizes are in logical pixels.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CaptionStyle {
     pub family: String,
@@ -218,7 +221,8 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub scale: f32,
-    pub pixels: Vec<u8>,
+    pub pixels: std::sync::Arc<Vec<u8>>,
+    pub missing_glyphs: usize,
 }
 impl Frame {
     pub fn logical_size(&self) -> (u32, u32) {

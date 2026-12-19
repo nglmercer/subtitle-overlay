@@ -27,6 +27,10 @@ El SDK extraído ya incluye la biblioteca compilada. Omite el primer comando en 
 5. Pulsa **Guardar** y luego **Iniciar micrófono**. La aplicación indica cuándo recibe audio. Habla en español o inglés y espera al final de cada frase. Para otras lenguas reconocidas o una detección dudosa, conserva el original. La detección se basa en el texto reconocido y puede equivocarse. El modo original funciona sin traducción.
 6. Pulsa **Detener micrófono** para terminar o cambiar ajustes. **Revertir** recupera la última configuración guardada. **Salir** cierra la aplicación y la sesión que inició.
 
+## Si cambia la pantalla
+
+Al detectar y elegir un monitor, **Guardar** conserva su nombre. Si lo desconectas durante una sesión, la ventana avisa y espera a que vuelva sin enviar el texto al otro monitor. La captura sigue activa. Puedes detenerla desde la ventana o la bandeja. Si el compositor se reinicia, la biblioteca intenta reconectar hasta diez veces y recupera solo los subtítulos vigentes. Si el monitor ya falta al iniciar, vuelve a **Detectar monitores**, elige una salida disponible y guarda el cambio.
+
 ## Bandeja
 
 El menú ofrece **Abrir ajustes**, **Iniciar micrófono** o **Detener micrófono**, **Vista previa** y **Salir**. El icono lleva un punto rojo mientras está en marcha el proceso de voz. El estado detalla si está iniciando, capturando o reconectando. Cerrar la ventana con la X la oculta cuando existe bandeja y mantiene la sesión actual. Sin bandeja, cerrar termina la sesión. Si el servicio de bandeja desaparece, la ventana vuelve a mostrarse. En una sesión con `XDG_RUNTIME_DIR`, volver a lanzar la aplicación con el mismo perfil recupera la ventana.

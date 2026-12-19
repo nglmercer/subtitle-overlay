@@ -63,7 +63,10 @@ class Worker:
         response = json.loads(
             await asyncio.wait_for(self.process.stdout.readline(), 20)
         )
-        if response.get("ready") != REVISIONS[self.folder.name]["revision"]:
+        if (
+            not isinstance(response, dict)
+            or response.get("ready") != REVISIONS[self.folder.name]["revision"]
+        ):
             raise ValueError("unexpected model revision")
 
     async def run(self):
@@ -80,13 +83,22 @@ class Worker:
                     self.process.stdin.write(
                         (json.dumps(job, ensure_ascii=False) + "\n").encode()
                     )
-                    await self.process.stdin.drain()
-                    result = json.loads(
-                        await asyncio.wait_for(
-                            self.process.stdout.readline(), min(5, remaining)
+                    async with asyncio.timeout(min(5, remaining)):
+                        await self.process.stdin.drain()
+                        result = json.loads(await self.process.stdout.readline())
+                    if not isinstance(result, dict) or any(
+                        result.get(k) != v for k, v in job.items() if k != "text"
+                    ):
+                        raise ValueError("mismatched translation reply")
+                    if result.get("model") != REVISIONS[self.folder.name][
+                        "revision"
+                    ] or (
+                        "error" not in result
+                        and (
+                            not isinstance(result.get("translation"), str)
+                            or not isinstance(result.get("latency_ms"), (float, int))
                         )
-                    )
-                    if any(result.get(k) != v for k, v in job.items() if k != "text"):
+                    ):
                         raise ValueError("mismatched translation reply")
                     if "error" in result:
                         print("Translation failed", result["error"], file=sys.stderr)

@@ -15,8 +15,8 @@ env = dict(
     LD_LIBRARY_PATH=f"{prefix}/lib:{base}/target/debug",
 )
 mode = sys.argv[1]
-if mode not in {"x11", "nested", "kwin", "sway"}:
-    raise SystemExit("expected x11, nested, kwin or sway")
+if mode not in {"x11", "nested", "kwin", "kwin-dual", "sway", "xwayland"}:
+    raise SystemExit("expected x11, nested, kwin, kwin-dual, sway or xwayland")
 
 
 @contextlib.contextmanager
@@ -81,11 +81,16 @@ with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
             )
         config = pathlib.Path(d) / "sway.conf"
         config.write_text(
-            "output HEADLESS-1 scale 1.25\noutput HEADLESS-2 scale 1\noutput X11-1 mode 960x540\nxwayland disable\n"
+            "output HEADLESS-1 scale 1.25\noutput HEADLESS-2 scale 1\noutput X11-1 mode 960x540\n"
+            + (
+                'xwayland force\nexec printenv DISPLAY > "$XDG_RUNTIME_DIR/xdisplay"\n'
+                if mode == "xwayland"
+                else "xwayland disable\n"
+            )
         )
         command = (
             ["sway", "-c", str(config)]
-            if mode in ("sway", "nested")
+            if mode in ("sway", "nested", "xwayland")
             else [
                 "dbus-run-session",
                 "--",
@@ -98,7 +103,8 @@ with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
                 "--height",
                 "540",
                 "--output-count",
-                "1",
+                "2" if mode == "kwin-dual" else "1",
+                "--no-lockscreen",
             ]
         )
         server = stack.enter_context(launch(*command))
@@ -110,6 +116,14 @@ with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
                 sys.exit(server.returncode)
             time.sleep(0.05)
         env.update(WAYLAND_DISPLAY=sockets[0].name)
+        if mode == "xwayland":
+            display = pathlib.Path(d) / "xdisplay"
+            for _ in range(60):
+                if display.is_file() and display.read_text().strip():
+                    break
+                time.sleep(0.05)
+            env["DISPLAY"] = display.read_text().strip()
+            assert env["DISPLAY"].startswith(":")
         screenshot = ["grim"]
     time.sleep(0.5)
     if len(sys.argv) > 2 and sys.argv[2] != "nocomp":
@@ -117,7 +131,7 @@ with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
     with launch("target/debug/examples/timed", stdout=sp.PIPE, text=True) as app:
         print(app.stdout.readline(), flush=True)
         time.sleep(1)
-        if mode != "kwin" and app.poll() is None:
+        if not mode.startswith("kwin") and app.poll() is None:
             sp.run(
                 screenshot + ["target/" + mode + ".png"], env=env, timeout=5, check=True
             )

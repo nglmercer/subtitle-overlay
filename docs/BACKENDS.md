@@ -14,7 +14,7 @@ Present initially using checked PutImage in server-format chunks and optional MI
 
 ## Wayland
 
-Use wayland-client, wayland-protocols and wayland-protocols-wlr. Discover wl_compositor, wl_shm, wl_output, zwlr_layer_shell_v1; optional xdg-output, wp_fractional_scale_v1 and wp_viewporter. Create one layer surface per selected output. Configure layer OVERLAY, keyboard interactivity NONE, exclusive zone -1 and anchors/margins for placement. Set an explicitly created empty wl_region as input region and empty opaque region; a null input region would restore default hit-testing. Commit initial configuration without a buffer, acknowledge configure, then attach ARGB8888 buffer and commit. Respect configured dimensions, integer or fractional scaling, output transform and wl_buffer.release. Track closed/configure/output removal events. If layer shell is missing, report missing protocol or select the GNOME integration if explicitly available.
+Use wayland-client, wayland-protocols and wayland-protocols-wlr. Discover wl_compositor, wl_shm, wl_output, zwlr_layer_shell_v1; optional xdg-output, wp_fractional_scale_v1 and wp_viewporter. Create a layer surface per visible caption on each selected output. Configure layer OVERLAY, keyboard interactivity NONE, exclusive zone -1 and anchors/margins for placement. Set an explicitly created empty wl_region as input region and empty opaque region; a null input region would restore default hit-testing. Commit initial configuration without a buffer, acknowledge configure, then attach ARGB8888 buffer and commit. Respect configured dimensions, integer or fractional scaling, output transform and wl_buffer.release. Track closed/configure/output removal events. If layer shell is missing, report missing protocol or select the GNOME integration if explicitly available.
 
 [Layer Shell](https://wayland.app/protocols/wlr-layer-shell-unstable-v1) · [Wayland core](https://wayland.app/protocols/wayland) · [Fractional scale](https://wayland.app/protocols/fractional-scale-v1)
 
@@ -22,14 +22,15 @@ Use wayland-client, wayland-protocols and wayland-protocols-wlr. Discover wl_com
 
 A separately installed, user-enabled GNOME Shell 51 extension receives bounded premultiplied BGRA frames over the session bus. It creates passive non-reactive, non-focusable actors and watches each client connection. Ensure no input mask, no keyboard focus, no work area reservation, hide on lock/session changes, clear on service loss and extension disable. Use supported shell APIs for the targeted versions and test independently. Reject if extension is absent or incompatible.
 
-## Planned test matrix
+## Compatibility matrix
 
 | Platform | Method | Status |
 | --- | --- | --- |
-| Plasma X11, XFCE with compositor | X11 ARGB + Shape | Pending |
+| Xfwm 4.20 on Xvfb | X11 ARGB + Shape | Fullscreen input, virtual desktops, work area and managed client lists passed |
+| Plasma X11 | X11 ARGB + Shape | Pending |
 | Plasma Wayland, Sway, Hyprland, Niri, COSMIC | Layer Shell when advertised | Sway and virtual KWin exercised, others pending |
-| GNOME Wayland | Shell extension | Headless GNOME 51.2 D-Bus smoke test passed |
-| XWayland | Explicit opt-in, compositor-dependent | Pending |
+| GNOME Wayland | Shell extension | GNOME 51.2 headless D-Bus, GTK pointer, scroll, drag, key and focus tests passed |
+| XWayland | Explicit opt-in, compositor-dependent | Sway under software rendering passed display and hide. Auto chose native Wayland | |
 | X11 without compositor | Transparency unavailable error | Passed on Xvfb |
 
 Discovery is authoritative at runtime, since protocol exposure and fullscreen policies differ by changes in compositor and configuration. Capture inclusion and screen sharing depend on compositor capture behavior.

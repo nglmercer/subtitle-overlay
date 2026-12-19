@@ -33,7 +33,7 @@ use std::{
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Instant,
+    time::{Duration, Instant},
 };
 #[cfg(feature = "gnome")]
 mod gnome;
@@ -54,8 +54,21 @@ pub enum BackendPreference {
 pub enum Event {
     Ready,
     OutputsChanged,
+    /// The previous display is gone. A bounded reconnect is in progress.
+    Disconnected {
+        generation: u64,
+        error: Error,
+    },
+    /// A new display connection is ready. Refresh any connection-local output IDs.
+    Reconnected(u64),
     /// Current revision. Reconfiguration can submit the same revision again.
     Submitted(u64),
+    /// The installed fonts lacked glyphs for this caption. No text is included.
+    MissingGlyphs {
+        output: String,
+        id: CaptionId,
+        count: usize,
+    },
     Failed(Error),
     Closed,
 }
@@ -63,6 +76,9 @@ pub enum Event {
 /// Snapshot of the selected backend and its current logical outputs.
 pub struct Capabilities {
     pub backend: &'static str,
+    /// Increments when a fresh connection replaces a lost display.
+    pub generation: u64,
+    pub connected: bool,
     pub outputs: Vec<OutputInfo>,
 }
 #[derive(Default)]
@@ -92,7 +108,7 @@ impl OverlayBuilder {
     }
     fn start(
         self,
-        open: impl FnOnce() -> Result<Box<dyn Backend>> + Send + 'static,
+        mut open: impl FnMut() -> Result<Box<dyn Backend>> + Send + 'static,
     ) -> Result<Overlay> {
         self.style.validate()?;
         let (wake, read) = UnixDatagram::pair().map_err(native)?;
@@ -105,6 +121,9 @@ impl OverlayBuilder {
             hidden: false,
             closed: false,
             version: 0,
+            generation: 1,
+            target_generation: 1,
+            failure: None,
             outputs: vec![],
             listeners: vec![],
         }));
@@ -114,7 +133,7 @@ impl OverlayBuilder {
             .name("subtitle-overlay".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut backend = open()?;
+                    let backend = open()?;
                     {
                         let mut state = shared.lock().unwrap();
                         state.outputs = backend.outputs().to_vec();
@@ -122,11 +141,12 @@ impl OverlayBuilder {
                     }
                     let mut renderer = Renderer::default();
                     send.send(backend.name()).map_err(native)?;
-                    run(&mut *backend, &mut renderer, &shared, read)
+                    supervise(backend, &mut open, &mut renderer, &shared, &read)
                 }))
                 .unwrap_or_else(|_| Err(native("renderer panic")));
                 let mut state = shared.lock().unwrap();
                 state.closed = true;
+                state.outputs.clear();
                 if let Err(e) = &result {
                     state.notify(Event::Failed(e.clone()))
                 }
@@ -186,7 +206,7 @@ fn connect(b: BackendPreference) -> Result<Box<dyn Backend>> {
 }
 #[derive(Clone)]
 struct Entry {
-    caption: Caption,
+    caption: Arc<Caption>,
     deadline: Option<Instant>,
 }
 struct State {
@@ -196,6 +216,9 @@ struct State {
     hidden: bool,
     closed: bool,
     version: u64,
+    generation: u64,
+    target_generation: u64,
+    failure: Option<Error>,
     outputs: Vec<OutputInfo>,
     listeners: Vec<SyncSender<Event>>,
 }
@@ -273,9 +296,12 @@ impl Overlay {
         self.inner.state.lock().unwrap().outputs.clone()
     }
     pub fn capabilities(&self) -> Capabilities {
+        let state = self.inner.state.lock().unwrap();
         Capabilities {
             backend: self.inner.name,
-            outputs: self.outputs(),
+            generation: state.generation,
+            connected: !state.closed && state.failure.is_none(),
+            outputs: state.outputs.clone(),
         }
     }
     /// Receive up to 64 queued events. Drain promptly as excess events can be dropped.
@@ -285,7 +311,14 @@ impl Overlay {
         if s.closed {
             let _ = tx.send(Event::Closed);
         } else {
-            let _ = tx.send(Event::Ready);
+            let event = match &s.failure {
+                Some(error) => Event::Disconnected {
+                    generation: s.generation,
+                    error: error.clone(),
+                },
+                None => Event::Ready,
+            };
+            let _ = tx.send(event);
             s.listeners.push(tx);
         }
         rx
@@ -294,9 +327,14 @@ impl Overlay {
     pub fn upsert(&self, caption: Caption) -> Result<()> {
         caption.validate()?;
         self.change(move |s| {
-            let deadline = caption.ttl.map(|ttl| Instant::now() + ttl);
+            let now = Instant::now();
+            s.captions.retain(|e| e.deadline.is_none_or(|t| t > now));
+            let deadline = caption.ttl.map(|ttl| now + ttl);
             let pos = s.captions.iter().position(|c| c.caption.id == caption.id);
-            let entry = Entry { caption, deadline };
+            let entry = Entry {
+                caption: Arc::new(caption),
+                deadline,
+            };
             if let Some(i) = pos {
                 s.captions[i] = entry
             } else if s.captions.len() < 16 {
@@ -348,6 +386,7 @@ impl Overlay {
         self.change(|s| {
             s.check_target(&target)?;
             s.target = target;
+            s.target_generation = s.generation;
             Ok(())
         })
     }
@@ -372,12 +411,119 @@ fn center_stack(frames: &mut [Frame], height: u32, extent: u32) {
     }
 }
 
+// Delay only after a lost display. Producers can still update the bounded state.
+// An explicit close interrupts backoff, and updates never extend its deadline.
+fn wait_to_retry(shared: &Mutex<State>, read: &UnixDatagram, delay: Duration) -> Result<bool> {
+    let until = Instant::now() + delay;
+    loop {
+        if shared.lock().unwrap().closed {
+            return Ok(false);
+        }
+        let Some(left) = until.checked_duration_since(Instant::now()) else {
+            return Ok(true);
+        };
+        let timeout = Timespec {
+            tv_sec: left.as_secs() as _,
+            tv_nsec: left.subsec_nanos() as _,
+        };
+        match poll(&mut [PollFd::new(read, PollFlags::IN)], Some(&timeout)) {
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(e) => return Err(native(e)),
+            Ok(_) => {
+                let _ = read.recv(&mut [0]);
+            }
+        }
+    }
+}
+
+fn supervise(
+    mut backend: Box<dyn Backend>,
+    open: &mut dyn FnMut() -> Result<Box<dyn Backend>>,
+    renderer: &mut Renderer,
+    shared: &Mutex<State>,
+    read: &UnixDatagram,
+) -> Result<()> {
+    let original = backend.name();
+    let mut attempts = 0;
+    loop {
+        let started = Instant::now();
+        let mut error = match run(&mut *backend, renderer, shared, read) {
+            Err(
+                e @ (Error::NativeFailure(_)
+                | Error::TransparencyUnavailable
+                | Error::BackendUnavailable(_)
+                | Error::OutputUnavailable),
+            ) => e,
+            result => return result,
+        };
+        // All native callbacks and queues belong to this thread and connection.
+        // Drop the old connection before accepting any data from a new one.
+        drop(backend);
+        {
+            let mut s = shared.lock().unwrap();
+            if s.closed {
+                return Ok(());
+            }
+            s.outputs.clear();
+            s.failure = Some(error.clone());
+            let generation = s.generation;
+            s.notify(Event::Disconnected {
+                generation,
+                error: error.clone(),
+            });
+        }
+        if started.elapsed() >= Duration::from_secs(30) {
+            attempts = 0;
+        }
+        backend = loop {
+            if attempts == 10 {
+                return Err(error);
+            }
+            let delay = Duration::from_millis((100u64 << attempts).min(2000));
+            attempts += 1;
+            if !wait_to_retry(shared, read, delay)? {
+                return Ok(());
+            }
+            match open() {
+                Ok(next) if next.name() == original => break next,
+                Ok(_) => {
+                    return Err(Error::BackendUnavailable(
+                        "backend changed during reconnect".into(),
+                    ))
+                }
+                Err(e) => error = e,
+            }
+        };
+        let mut s = shared.lock().unwrap();
+        if s.closed {
+            return Ok(());
+        }
+        s.generation += 1;
+        let generation = s.generation;
+        s.outputs = backend.outputs().to_vec();
+        s.failure = None;
+        s.notify(Event::Reconnected(generation));
+        s.notify(Event::OutputsChanged);
+    }
+}
+
+// Entries survive only while selected in consecutive snapshots. Sharing the
+// pixel allocation keeps a layer configure from forcing another shaping pass.
+struct Cached {
+    caption: Arc<Caption>,
+    output: OutputInfo,
+    style: CaptionStyle,
+    stack: u32,
+    frame: Frame,
+}
+
 fn run(
     backend: &mut dyn Backend,
     renderer: &mut Renderer,
     shared: &Mutex<State>,
-    read: UnixDatagram,
+    read: &UnixDatagram,
 ) -> Result<()> {
+    let mut cache = std::collections::HashMap::<(String, String), Cached>::new();
     let mut version = 0;
     loop {
         let dirty = backend.dispatch()?;
@@ -385,19 +531,27 @@ fn run(
         if s.closed {
             return Ok(());
         }
-        if backend.outputs() != s.outputs {
+        let changed = backend.outputs() != s.outputs;
+        if changed {
             s.outputs = backend.outputs().to_vec();
             s.notify(Event::OutputsChanged)
         }
         let now = Instant::now();
         let count = s.captions.len();
         s.captions.retain(|e| e.deadline.is_none_or(|t| t > now));
-        if dirty || version != s.version || count != s.captions.len() {
+        if changed || dirty || version != s.version || count != s.captions.len() {
             version = s.version;
-            let entries = if s.hidden { vec![] } else { s.captions.clone() };
+            let stale_id =
+                matches!(s.target, OutputTarget::Id(_)) && s.target_generation != s.generation;
+            let entries = if s.hidden || stale_id {
+                vec![]
+            } else {
+                s.captions.clone()
+            };
             let style = s.style.clone();
             let target = s.target.clone();
             drop(s);
+            let mut previous = std::mem::take(&mut cache);
             let mut frames = vec![];
             let mut bytes = 0;
             for output in backend.outputs().iter().filter(|o| o.matches(&target)) {
@@ -405,14 +559,45 @@ fn run(
                 let mut offsets = [0; 3];
                 for entry in entries.iter().rev() {
                     let offset = &mut offsets[entry.caption.placement as usize];
-                    if let Some(frame) = renderer.render(output, &entry.caption, &style, *offset)? {
-                        bytes += frame.pixels.len();
-                        if bytes > 64 * 1024 * 1024 {
-                            return Err(Error::ResourceLimit);
+                    let key = (output.id.clone(), entry.caption.id.clone());
+                    let effective = entry.caption.style.as_ref().unwrap_or(&style);
+                    let reused = previous.remove(&key).filter(|item| {
+                        Arc::ptr_eq(&item.caption, &entry.caption)
+                            && &item.output == output
+                            && &item.style == effective
+                            && item.stack == *offset
+                    });
+                    let item = if let Some(item) = reused {
+                        item
+                    } else {
+                        let Some(frame) =
+                            renderer.render(output, &entry.caption, &style, *offset)?
+                        else {
+                            continue;
+                        };
+                        if frame.missing_glyphs != 0 {
+                            shared.lock().unwrap().notify(Event::MissingGlyphs {
+                                output: output.id.clone(),
+                                id: frame.id.clone(),
+                                count: frame.missing_glyphs,
+                            });
                         }
-                        *offset += frame.logical_size().1 + 4;
-                        frames.push(frame);
+                        Cached {
+                            caption: entry.caption.clone(),
+                            output: output.clone(),
+                            style: effective.clone(),
+                            stack: *offset,
+                            frame,
+                        }
+                    };
+                    let frame = item.frame.clone();
+                    cache.insert(key, item);
+                    bytes += frame.pixels.len();
+                    if bytes > 64 * 1024 * 1024 {
+                        return Err(Error::ResourceLimit);
                     }
+                    *offset += frame.logical_size().1 + 4;
+                    frames.push(frame);
                 }
                 center_stack(
                     &mut frames[first..],
@@ -432,7 +617,7 @@ fn run(
             }
         });
         drop(s);
-        let mut fds = vec![PollFd::new(&read, PollFlags::IN)];
+        let mut fds = vec![PollFd::new(read, PollFlags::IN)];
         if let Some(fd) = backend.fd() {
             fds.push(PollFd::from_borrowed_fd(fd, PollFlags::IN))
         }

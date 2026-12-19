@@ -12,6 +12,8 @@ class Config(c.Structure):
 
 class Overlay:
     def __init__(self, args):
+        self.monitor_name = None
+        self.available = True
         self.placement = getattr(args, "placement", "bottom_center")
         self.translation_color = int(
             "ff" + getattr(args, "translation_color", "#91e7ff")[1:], 16
@@ -54,18 +56,23 @@ class Overlay:
                 )
                 if not output:
                     raise ValueError(f"Unknown monitor. Available outputs {outputs}")
-                self.send("set_target", {"id": output["id"]})
+                # Display servers can reuse numeric IDs after a hotplug or restart.
+                self.monitor_name = output["name"]
+                self.send("set_target", {"name": self.monitor_name})
         except Exception:
             self.close()
             raise
 
     def outputs(self):
+        return self.capabilities()["outputs"]
+
+    def capabilities(self):
         self.check(
             self.lib.so_capabilities(
                 self.handle, self.buffer, c.c_size_t(len(self.buffer))
             )
         )
-        return json.loads(self.buffer.value)["outputs"]
+        return json.loads(self.buffer.value)
 
     def check(self, code):
         if code < 0:
@@ -106,17 +113,33 @@ class Overlay:
         data = key.encode()
         self.check(self.lib.so_remove(self.handle, data, c.c_size_t(len(data))))
 
-    def poll(self):
+    def poll(self, on_display=None):
+        refresh = False
         while True:
             result = self.lib.so_poll_event(
                 self.handle, self.buffer, c.c_size_t(len(self.buffer))
             )
             if result == 1:
-                return
+                break
             self.check(result)
             event = json.loads(self.buffer.value)
             if event["type"] in {"error", "closed"}:
                 raise RuntimeError(event)
+            refresh |= event["type"] in {
+                "outputs_changed",
+                "disconnected",
+                "reconnected",
+                "ready",
+            }
+        if refresh:
+            available = any(
+                self.monitor_name is None or output["name"] == self.monitor_name
+                for output in self.outputs()
+            )
+            if available != self.available:
+                self.available = available
+                if on_display:
+                    on_display(available)
 
     def close(self):
         self.lib.so_free(self.handle)

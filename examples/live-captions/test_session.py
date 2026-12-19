@@ -18,12 +18,31 @@ from captions import Worker
 from test_captions import event
 from websockets.asyncio.server import serve
 
+import models
 from models import HERE, REVISIONS
 
 client = runpy.run_path(str(HERE / "live-captions"))
 
 
 class Session(unittest.IsolatedAsyncioTestCase):
+    async def test_capture_loss(self):
+        for file, chunks, error in [
+            (None, [b"pcm", b""], ConnectionError),
+            (None, [b""], client["AudioUnavailable"]),
+            ("sample.wav", [b"pcm", b""], RuntimeError),
+        ]:
+            process = Mock(returncode=1, wait=AsyncMock(return_value=1))
+            process.stdout.read = AsyncMock(side_effect=chunks)
+            socket = Mock()
+            socket.return_value.__aenter__ = AsyncMock(return_value=AsyncMock())
+            socket.return_value.__aexit__ = AsyncMock(return_value=False)
+            with (
+                patch.dict(client["capture"].__globals__, {"connect": socket}),
+                patch.object(asyncio, "create_subprocess_exec", return_value=process),
+                self.assertRaises(error),
+            ):
+                await client["capture"](SimpleNamespace(file=file, mic="test"), "test")
+
     async def test_external_reconnect(self):
         # Force the first connection to close while a partial is visible.
         count = 0
@@ -93,6 +112,26 @@ class Session(unittest.IsolatedAsyncioTestCase):
                     await asyncio.gather(task, return_exceptions=True)
                 overlay.close.assert_called_once()
 
+    def test_corrupt_model_never_installed(self):
+        name = "tiny-es-en-int8"
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(
+                models.urllib.request,
+                "urlopen",
+                side_effect=lambda *a, **kw: io.BytesIO(b"corrupt"),
+            ) as request,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            root = Path(tmp)
+            with self.assertRaises(FileNotFoundError):
+                models.fetch(root, name, offline=True)
+            request.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                models.fetch(root, name, offline=False)
+            self.assertFalse((root / "ctranslate2" / name).exists())
+            self.assertEqual(list((root / "ctranslate2").iterdir()), [])
+
     async def test_worker_crash_then_resume(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -101,14 +140,19 @@ class Session(unittest.IsolatedAsyncioTestCase):
         ):
             rev = REVISIONS["tiny-es-en-int8"]["revision"]
             (Path(tmp) / "worker.py").write_text(f"""
-import json, sys
+import json, sys, time
 print(json.dumps({{"ready":{rev!r}}}),flush=True)
 for raw in sys.stdin.buffer:
     data=json.loads(raw)
     word=data.pop("text")
     if word=="crash":
         sys.exit(1)
-    print(json.dumps(dict(data,translation=word,model={rev!r})),flush=True)
+    if word=="stall":
+        time.sleep(12)
+    if word=="malformed":
+        print("[]",flush=True)
+        continue
+    print(json.dumps(dict(data,translation=word,model={rev!r},latency_ms=1)),flush=True)
 """)
             results = asyncio.Queue()
             worker = Worker(
@@ -117,17 +161,20 @@ for raw in sys.stdin.buffer:
                 results.put_nowait,
             )
             try:
-                for index, text in enumerate(["crash", "resumed"]):
+                for index, text in enumerate(
+                    ["crash", "stall", "malformed", "resumed"]
+                ):
                     worker.submit(
                         {
                             "text": text,
                             "revision": index,
-                            "deadline": time.monotonic() + 5,
+                            "deadline": time.monotonic()
+                            + (1.5 if text == "stall" else 12),
                         }
                     )
-                response = await asyncio.wait_for(results.get(), 6)
+                response = await asyncio.wait_for(results.get(), 12)
                 self.assertEqual(response["translation"], "resumed")
-                self.assertEqual(response["revision"], 1)
+                self.assertEqual(response["revision"], 3)
                 self.assertTrue(results.empty())
             finally:
                 worker.task.cancel()

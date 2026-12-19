@@ -8,6 +8,10 @@ See the [illustrated guide in Spanish](../../docs/DESKTOP.md). For the GUI, inst
 
 The GUI saves [TOML preferences](config.example.toml) under `$XDG_CONFIG_HOME/subtitle-overlay/config.toml`, typically `~/.config/subtitle-overlay/config.toml`. Use `--config PATH` with either entry point to select a profile. Explicit CLI options override that profile for one invocation. Use `--no-config` on the CLI to skip it. External connections, input files and capture activation are session-only.
 
+A saved monitor name follows the connector when it returns with a different display ID. The GUI shows a notice if the monitor disappears while capture continues. The overlay can reconnect after a brief compositor restart when its endpoint remains available. See [the library contract](../../docs/LIBRARY.md#output-identity-and-recovery). A desktop logout may terminate the entire application.
+
+The microphone session retries an interrupted source. After three consecutive attempts without receiving any audio, it stops and asks you to check the device. File replay errors stop immediately. A missing, unverified or stalled translation model leaves the original visible.
+
 ## Setup from a source checkout
 
 Use Python 3.11 or newer, FFmpeg with PulseAudio support for microphone input, and a working native overlay backend. The managed engine requires Bun and Fluid Captions. For an existing engine, skip its local build and use `--engine`.

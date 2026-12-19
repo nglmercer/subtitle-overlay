@@ -34,11 +34,11 @@ Core and rendering crates should build without either display backend. Use Cargo
 
 ## Threading and lifecycle
 
-A renderer-owned event loop handles native display connections and surface objects. Hosts can submit validated commands using a bounded queue and receive asynchronous acknowledgements or typed status events. Coalesce superseded updates per caption key while preserving clear/close barriers. The event loop sleeps on display FDs, commands and deadlines; avoid periodic polling.
+A renderer-owned event loop handles native display connections and surface objects. Hosts update a bounded snapshot behind a mutex. A nonblocking Unix datagram wakes the renderer. Concurrent revisions may coalesce. Each subscriber receives up to 64 queued events. The renderer sleeps until a display event, wakeup or expiration deadline.
 
-Creation progresses through display discovery, capability validation, surface configuration and first presentation. Set empty input regions before mapping or attaching buffers. Any failure before that point destroys the surface. Output removal releases only the affected surface. Connection loss invalidates capabilities and emits an error; recovery uses a newly created backend instance and current state, with a generation token to reject stale events.
+Creation progresses through display discovery, capability validation, surface configuration and first presentation. Set empty input regions before mapping or attaching buffers. Any failure before that point destroys the surface. Output removal releases only the affected surface. Connection loss invalidates the output list and emits a disconnection event. A new backend instance replays the current state under a fresh generation. See [recovery semantics](LIBRARY.md#output-identity-and-recovery).
 
-Use monotonic time for display expiry. Never compare audio device elapsed seconds with the host monotonic epoch without a mapping. Drop/close synchronously initiates shutdown and joins resources outside the event-loop thread. Callbacks execute on an explicitly documented dispatcher, outside locks. No global singleton is required.
+Use monotonic time for display expiry. Never compare audio device elapsed seconds with the host monotonic epoch without a mapping. Drop/close synchronously initiates shutdown and joins resources outside the event-loop thread. Subscribers drain events on their own threads. No global singleton is required.
 
 ## Engineering constraints
 

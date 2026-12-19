@@ -34,7 +34,8 @@ fn center_stacks_newest_below_previous() {
         width: 100,
         height,
         scale: 2.0,
-        pixels: vec![],
+        pixels: Arc::new(vec![]),
+        missing_glyphs: 0,
         margin: 8,
         placement,
     };
@@ -67,7 +68,7 @@ fn lifecycle_and_limits() {
                     scale: 1.,
                     primary: true,
                 }],
-                presented: tx,
+                presented: tx.clone(),
             }))
         })
         .unwrap();

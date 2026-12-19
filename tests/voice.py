@@ -40,6 +40,27 @@ if modules.exists():
         + env.get("LD_LIBRARY_PATH", "")
     )
     command += ["--dl-search-path=" + str(modules / "modules")]
+
+
+def wait_capture(app):
+    for _ in range(150):
+        if app.poll() is not None:
+            raise RuntimeError("capture failed")
+        if (
+            socket.exists()
+            and sp.run(
+                ["pactl", "list", "short", "source-outputs"],
+                env=env,
+                stdout=sp.PIPE,
+                check=False,
+                timeout=2,
+            ).stdout
+        ):
+            return
+        time.sleep(0.2)
+    raise TimeoutError("source didn't open")
+
+
 server = sp.Popen(command, env=env)
 try:
     for _ in range(100):
@@ -54,6 +75,7 @@ try:
         else [
             sys.executable,
             "examples/live-captions/live-captions",
+            "--no-config",
             "--mic",
             "fixture.monitor",
             "--metrics",
@@ -63,14 +85,14 @@ try:
         text=True,
     )
     try:
-        for _ in range(150):
-            if sp.check_output(["pactl", "list", "short", "source-outputs"], env=env):
-                break
-            if app.poll() is not None:
-                raise RuntimeError("capture failed")
-            time.sleep(0.2)
-        else:
-            raise TimeoutError("source didn't open")
+        wait_capture(app)
+        if "--restart" in sys.argv:
+            time.sleep(3 if "--after-ready" in sys.argv else 1)
+            server.terminate()
+            server.wait(timeout=5)
+            server = sp.Popen(command, env=env)
+            wait_capture(app)
+            print("PASS private PulseAudio capture restored", flush=True)
         sp.run(
             ["paplay", "-d", "fixture", sys.argv[1]], env=env, check=True, timeout=40
         )

@@ -114,6 +114,10 @@ async def engine(args):
         await terminate(process)
 
 
+class AudioUnavailable(ConnectionError):
+    """The live input stopped before delivering the first block."""
+
+
 async def capture(args, url):
     inputs = (
         ["-re", "-i", str(args.file)] if args.file else ["-f", "pulse", "-i", args.mic]
@@ -146,13 +150,27 @@ async def capture(args, url):
                     if os.getenv("SUBTITLE_GUI"):
                         print("audio-ready", flush=True)
                 await asyncio.wait_for(audio.send(pcm), 1)
-            if await ffmpeg.wait():
-                raise RuntimeError("ffmpeg capture failed")
+            status = await ffmpeg.wait()
             if not args.file:
-                raise ConnectionError("microphone disconnected")
+                if started:
+                    raise ConnectionError("microphone disconnected")
+                raise AudioUnavailable("microphone unavailable")
+            if status or not started:
+                raise RuntimeError("ffmpeg capture failed")
             await audio.send(bytes(64000))
         finally:
             await terminate(ffmpeg)
+
+
+def display_status(available):
+    print(
+        "Display restored"
+        if available
+        else "Display unavailable, awaiting reconnection",
+        file=sys.stderr,
+    )
+    if os.getenv("SUBTITLE_GUI"):
+        print("display-ready" if available else "display-lost", flush=True)
 
 
 def health(url):
@@ -188,7 +206,7 @@ async def session(args, captions, url):
             )
         try:
             while True:
-                captions.overlay.poll()
+                captions.overlay.poll(display_status)
                 if feeder and feeder.done():
                     feeder.result()
                 for worker in captions.workers.values():
@@ -215,7 +233,7 @@ async def session(args, captions, url):
                     elif args.file and feeder:
                         await feeder
                         await asyncio.sleep(args.ttl_ms / 1000)
-                        captions.overlay.poll()
+                        captions.overlay.poll(display_status)
                         return
                     else:
                         captions.reset()
@@ -236,6 +254,7 @@ async def main(args):
     captions = Captions(args, overlay)
     try:
         delay = 0.5
+        audio_failures = 0
         while True:
             try:
                 async with engine(args) as url:
@@ -245,10 +264,18 @@ async def main(args):
                 captions.reset()
                 if args.file:
                     raise
+                if isinstance(error, AudioUnavailable):
+                    audio_failures += 1
+                    if audio_failures >= 3:
+                        raise RuntimeError(
+                            "microphone unavailable after three attempts"
+                        ) from error
+                else:
+                    audio_failures = 0
                 if os.getenv("SUBTITLE_GUI"):
                     print("reconnecting", flush=True)
                 print(
-                    f"Engine disconnected ({error}), retrying in {delay}s",
+                    f"Input or engine disconnected ({error}), retrying in {delay}s",
                     file=sys.stderr,
                 )
                 await asyncio.sleep(delay)

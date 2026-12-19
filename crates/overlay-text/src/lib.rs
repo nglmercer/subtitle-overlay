@@ -147,8 +147,10 @@ impl Renderer {
         paint(&mut bg, style.background, 255);
         pixels.fill(bg);
         let mut ink = Vec::new();
+        let mut missing_glyphs = 0;
         for run in runs {
             for glyph in run.glyphs {
+                missing_glyphs += usize::from(glyph.glyph_id == 0);
                 let g = glyph.physical((0., 0.), 1.);
                 let base = glyph.color_opt.unwrap_or(Color(style.foreground));
                 self.cache
@@ -223,7 +225,8 @@ impl Renderer {
             width: w as u32,
             height: h as u32,
             scale,
-            pixels,
+            pixels: std::sync::Arc::new(pixels),
+            missing_glyphs,
         }))
     }
 }
@@ -231,6 +234,112 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires the pinned DejaVu and Noto fonts, see docs/RESULTS.md"]
+    fn pixel_snapshots() {
+        use std::{
+            io::Write,
+            process::{Command, Stdio},
+        };
+        let mut db = cosmic_text::fontdb::Database::new();
+        for (family, expected) in [
+            (
+                "DejaVu Sans",
+                "6038a160b491e121c1f12c7bccb4a9c8730296e3adc1086a059404ed84b7451c",
+            ),
+            (
+                "Noto Sans CJK JP",
+                "b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a",
+            ),
+            (
+                "Noto Color Emoji",
+                "15671215ab769fdc7162a045d56fd7d7e477c51b04e6b3c761d914d8fdd6cc44",
+            ),
+        ] {
+            let path = Command::new("fc-match")
+                .args(["-f", "%{file}", family])
+                .output()
+                .unwrap();
+            let file = String::from_utf8(path.stdout).unwrap();
+            let digest = Command::new("sha256sum").arg(&file).output().unwrap();
+            assert!(
+                digest.stdout.starts_with(expected.as_bytes()),
+                "different font: {file}"
+            );
+            db.load_font_file(file).unwrap();
+        }
+        db.set_sans_serif_family("DejaVu Sans");
+        let mut renderer = Renderer {
+            fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
+            cache: SwashCache::new(),
+        };
+        let mut screen = OutputInfo {
+            id: "out".into(),
+            name: "test".into(),
+            x: -960,
+            y: 0,
+            width: 960,
+            height: 540,
+            scale: 1.,
+            primary: false,
+        };
+        let caption = Caption::new(
+            "unicode",
+            "Cafe\u{301} שלום 42 مرحبا\n日本語 • español 🐦\nA long phrase that wraps across lines",
+        );
+        let mut snapshots = Vec::new();
+        for (scale, overflow, background) in [
+            (1., Overflow::Wrap, 0),
+            (1.25, Overflow::Shrink, 0x784f3030),
+            (2., Overflow::Shrink, 0),
+        ] {
+            screen.scale = scale;
+            let style = CaptionStyle {
+                max_width: 360,
+                max_lines: 4,
+                weight: 400,
+                shadow: 0xb0101010,
+                background,
+                overflow,
+                ..Default::default()
+            };
+            let f = renderer
+                .render(&screen, &caption, &style, 0)
+                .unwrap()
+                .unwrap();
+            assert_eq!(f.missing_glyphs, 0);
+            let mut child = Command::new("sha256sum")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut input = child.stdin.take().unwrap();
+            input.write_all(&f.width.to_le_bytes()).unwrap();
+            input.write_all(&f.height.to_le_bytes()).unwrap();
+            input.write_all(&f.pixels).unwrap();
+            drop(input);
+            let digest = child.wait_with_output().unwrap();
+            snapshots.push(String::from_utf8(digest.stdout[..64].to_vec()).unwrap());
+        }
+        let unsupported = Caption::new("missing", "\u{10fffd}");
+        assert!(
+            renderer
+                .render(&screen, &unsupported, &Default::default(), 0)
+                .unwrap()
+                .unwrap()
+                .missing_glyphs
+                > 0
+        );
+        assert_eq!(
+            snapshots,
+            [
+                "d4f1ef9415fbce4862f7de4efd505715a6a51824746340974b67ec44e4e9365e",
+                "c06c7daa17fdf571acc55d4f4698ba68d2e42d788f3fad83e72a0acd8b4246a9",
+                "7181215afc17099557f6a945be0ac143a6d4c0d73e832b8eeb059dbb71f097ce"
+            ]
+        );
+    }
+
     #[test]
     fn translation_colors_and_layout() {
         let mut renderer = Renderer::default();
