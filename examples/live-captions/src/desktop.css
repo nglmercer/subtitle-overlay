@@ -10,3 +10,6 @@
 .captions button.suggested-action {background: #126965; color: white; border-color: #126965; font-weight: 650;}
 .captions button.destructive-action {background: #ac393d; border-color: #ac393d;}
 .captions stackswitcher button:checked {background: alpha(#16a394,0.16);}
+/* Breeze's negative slider margins can produce a negative minimum size. */
+scrollbar.vertical slider {min-width: 8px;}
+scrollbar.horizontal slider {min-height: 8px;}

@@ -9,6 +9,15 @@ use sentencepiece_rs::SentencePieceProcessor;
 use std::{collections::HashMap, fs, path::Path};
 
 pub fn runtime() -> Result<Environment> {
+    // ort allows one environment per process, even after the last session ends.
+    // Keep a strong handle between captures and allow retry after a load error.
+    static ENV: std::sync::Mutex<Option<Environment>> = std::sync::Mutex::new(None);
+    let mut shared = ENV
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Fallo al inicializar ONNX Runtime"))?;
+    if let Some(env) = shared.as_ref() {
+        return Ok(env.clone());
+    }
     let local = crate::config::data().join("libonnxruntime.so");
     let path = std::env::var_os("ORT_DYLIB_PATH")
         .map(std::path::PathBuf::from)
@@ -19,14 +28,16 @@ pub fn runtime() -> Result<Environment> {
                 "libonnxruntime.so".into()
             }
         });
-    Ok(ort::init_from(&path)
+    let env = ort::init_from(&path)
         .with_context(|| {
             format!(
                 "No se pudo abrir {}. Configura ORT_DYLIB_PATH.",
                 path.display()
             )
         })?
-        .build()?)
+        .build()?;
+    *shared = Some(env.clone());
+    Ok(env)
 }
 pub fn session(env: &Environment, path: &Path) -> Result<Session> {
     Ok(Session::builder(env)?

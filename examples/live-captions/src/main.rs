@@ -9,6 +9,7 @@ mod engine;
 #[cfg(feature = "desktop")]
 mod form;
 mod graph;
+mod language;
 mod models;
 mod speech;
 mod translate;

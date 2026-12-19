@@ -10,21 +10,21 @@ The desktop client migrated to Rust and ONNX Runtime. These checks were performe
 | Inference | Fluid Speech Pro INT8 and Silero VAD ran through ort. The six exported Marian FP32 pairs of encoder and decoder graphs loaded and returned text in the expected destination language for an illustrative sentence each. The outputs differed across models. Translation fidelity requires a larger review |
 | Speech replay | A synthetic 16 kHz WAV with three separated utterances produced Spanish → English, English → Spanish and French original. Decoding the three languages as one uninterrupted clip had distorted the French portion |
 | Desktop | GTK settings, Ctrl+S, Alt+P, a changed model and a changed foreground color passed on private Xvfb with xcompmgr and on headless Sway. On X11 a mode change updated the sample before saving, Ctrl+S persisted it and an invalid external edit kept the previous valid values |
-| Audio | A private PulseAudio null sink supplied synthetic speech to the X11 client through its microphone interface. Changing Tiny to Small, mode, interval and font size kept the same PulseAudio source-output ID. Stop released the capture source. No physical microphone was opened for these checks |
+| Audio | A private PulseAudio null sink supplied synthetic speech to the X11 client through its microphone interface. Changing Tiny to Small, mode, interval and font size kept the same PulseAudio source-output ID. Stop released the capture source. In a separate Breeze Dark run, restarting Vulkan capture in the same GTK process displayed just the translations for Spanish and English and the original for French. The negative slider size warnings did not recur. No physical microphone was opened for these checks |
 | Tray | A Rust test created a private D-Bus watcher, verified registration and activation, and checked the four menu entries. This does not establish compatibility with every desktop panel |
 | Renderer | Fixed-font snapshots and the workspace tests passed. The native rendering crates are unchanged from the [previous platform tests](BACKENDS.md) |
 
 ### Language decisions
 
-With both Fluid graphs accelerated, two groups of 60 labelled recordings produced the following routing results. Each group contained six files each in English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Czech. One Fluid transcription per file fed the Rust routing policy.
+The original whatlang policy and the fastText policy were evaluated on the same two groups of 60 labelled recordings using the native Fluid Vulkan recognizer. Each group contained six files each in English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Czech. One Fluid transcription per file fed the Rust routing policy.
 
-| Group | Correct ES/EN direction | ES/EN held back | Other languages translated |
+| Group | Correct ES/EN with whatlang | Correct ES/EN with fastText | Other languages translated by either policy |
 | --- | ---: | ---: | ---: |
-| Samples | 6/12 | 6 | 0/48 |
-| Holdout | 8/12 | 4 | 0/48 |
-| Combined | 14/24 | 10 | 0/96 |
+| Samples | 6/12 | 12/12 | 0/48 |
+| Holdout | 8/12 | 12/12 | 0/48 |
+| Combined | 14/24 | 24/24 | 0/96 |
 
-Coverage was 58.3% on target languages. The conservative language gate still misses valid translations, especially in English. These are file-level decisions without partial history, real-time VAD segmentation, microphone capture or translation quality scoring. Zero false positives in this sample does not guarantee the same behavior on new speech.
+Coverage on target languages increased from 58.3% to 100% on this small set. Both sets had been evaluated previously. These are file-level decisions without partial history, real-time VAD segmentation, microphone capture or translation quality scoring. Zero false positives in this sample does not guarantee the same behavior on new speech.
 
 ### Translation engines
 
@@ -95,7 +95,7 @@ The integrated test alternated Vulkan and CPU for three runs each. It processed 
 | CPU ONNX | 917 ms | 5604 ms |
 | Vulkan GGUF | 208 ms | 5097 ms |
 
-A separate file-level check called the native Vulkan recognizer directly on the 120 recordings described above, including files longer than the live segment cap. It used the same Rust routing policy and reproduced the CPU totals in both groups, with no incorrect directions. This is a routing comparison only. It does not establish text equivalence across the corpus.
+A separate file-level check called the native Vulkan recognizer directly on the 120 recordings described above, including files longer than the live segment cap. With the original whatlang policy it reproduced the CPU totals in both groups, with no incorrect directions. This is a routing comparison only. It does not establish text equivalence across the corpus.
 
 The file totals include process startup, model preparation and translation. They do not measure latency after live speech ends. In an earlier five-run CPU-only comparison of the application builds, median ASR fell from 2111 to 894 ms per phrase and total file time fell from 7940 to 5743 ms. Other system workloads varied between runs.
 
@@ -128,6 +128,8 @@ target/release/live-captions --file fixture.wav --metrics --no-overlay
 To assert both engines report progress, both target languages translate and the last utterance stays original, supply a mono 16 kHz WAV containing a clear sentence each in Spanish, English and French, in that order, separated by silence. Use an absolute path. The full set of three checks requires the optional Vulkan installation. For the CPU replay alone append `--exact replay`.
 
 ```sh
+cargo test --locked -p live-captions --bin live-captions spoken_phrases -- --ignored
+CAPTIONS_WAV=/path/to/fixture.wav cargo test --release --locked -p live-captions --bin live-captions restart_translation_only -- --ignored
 CAPTIONS_WAV=/path/to/fixture.wav cargo test --release --locked -p live-captions --test replay -- --ignored --test-threads=1
 ```
 

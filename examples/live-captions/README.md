@@ -16,7 +16,7 @@ bin=target/release/live-captions
 "$bin" --mic default --mode bilingual
 ```
 
-- `prepare` fetches missing or damaged files after checking their manifest entries. `verify` works offline. Both generate the encoder and decoder graphs locally. Use `--mode original` to prepare just speech.
+- `prepare` fetches missing or damaged files after checking their manifest entries. `verify` works offline. Both generate the encoder and decoder graphs locally. Use `--mode original` to prepare just speech. After upgrading, run `prepare` with translation enabled once to add the fastText language detector. Older caches keep working with more conservative detection.
 - `--speech-device cpu|vulkan` overrides the speech backend for a CLI run. The GTK voice settings persist the selection.
 - `--model tiny|small|base` chooses a pair. Each preset has separate ES → EN and EN → ES weights. `--models PATH` overrides the model root for a CLI invocation.
 - `--mode bilingual|original|translation` determines which text is shown. Even translation-only mode falls back to the transcript on uncertainty, missing models or timeout.
@@ -26,6 +26,6 @@ bin=target/release/live-captions
 
 ## Processing
 
-Silero VAD tracks 32 ms blocks with six blocks of pre-roll and ends an utterance after 10 quiet blocks (320 ms) or 15 seconds. Fluid transcribes on a dedicated worker. Partial requests are skipped under load and in translation-only mode. With that mode selected a pending translation stays hidden until it succeeds or the worker reports fallback. The language policy considers earlier reliable partials and checks the final transcript for conflicting five-word windows. A warm translation worker processes final sentences in order. Each direction may fail independently. The display keeps the two newest caption IDs, checks their lifetime on every update and uses the remaining TTL for a translation. Stopping or restarting drops the old event channel.
+Silero VAD tracks 32 ms blocks with six blocks of pre-roll and ends an utterance after 10 quiet blocks (320 ms) or 15 seconds. Fluid transcribes on a dedicated worker. Partial requests are skipped under load and in translation-only mode. With that mode selected a pending translation stays hidden until it succeeds or the worker reports fallback. The translation meter explains when language detection keeps the original. The language policy considers earlier reliable partials and checks the final transcript for conflicting five-word windows. A warm translation worker processes final sentences in order. Each direction may fail independently. The display keeps the two newest caption IDs, checks their lifetime on every update and uses the remaining TTL for a translation. Stopping or restarting drops the old event channel.
 
 See [model details](../../docs/MODELS.md) and [observed limitations](../../docs/RESULTS.md).

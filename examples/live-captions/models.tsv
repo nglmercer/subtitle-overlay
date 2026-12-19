@@ -35,3 +35,4 @@ onnx/fluid/encoder-model.int8.onnx	955592	07ad77459bd3bb165c2c53e978ed1dfd64c6e1
 onnx/fluid/encoder-model.int8.onnx.data	745971712	d2f8bfbb1fa399f207cde85aa3fabee0d67f6730cb31cbf31832c10de69f9c3c	https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/encoder-model.int8.onnx.data
 onnx/fluid/silero_vad.onnx	2204103	f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31	https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/src/silero_vad/data/silero_vad.onnx
 onnx/fluid/vocab.txt	93939	d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d	https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/vocab.txt
+lid/lid.176.ftz	938013	8f3472cfe8738a7b6099e8e999c3cbfae0dcd15696aac7d7738a8039db603e83	https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.ftz

@@ -1,3 +1,4 @@
+use crate::language::Detector;
 use crate::{
     audio::{self, Segment},
     config::Config,
@@ -15,7 +16,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use whatlang::{detect, Lang};
 
 #[derive(Debug)]
 pub enum Event {
@@ -37,30 +37,6 @@ impl Drop for Session {
     }
 }
 
-fn reliable(text: &str) -> Option<Lang> {
-    if text.split_whitespace().count() < 3 {
-        return None;
-    }
-    detect(text).filter(|i| i.is_reliable()).map(|i| i.lang())
-}
-fn route(text: &str, earlier: Option<Lang>) -> Option<&'static str> {
-    let lang = reliable(text)?;
-    if earlier.is_some_and(|l| l != lang) {
-        return None;
-    }
-    let words = text.split_whitespace().collect::<Vec<_>>();
-    if words
-        .windows(5)
-        .any(|w| reliable(&w.join(" ")).is_some_and(|l| l != lang))
-    {
-        return None;
-    }
-    match lang {
-        Lang::Spa => Some("es-en"),
-        Lang::Eng => Some("en-es"),
-        _ => None,
-    }
-}
 fn progress(tx: &Sender<Event>, speech: bool, s: impl Into<String>, p: Option<f64>) {
     let _ = tx.send(Event::Progress(speech, s.into(), p));
 }
@@ -244,6 +220,12 @@ fn run(
                     }
                 } else {
                     let _ = tx.send(Event::Fallback(req.id));
+                    progress(
+                        tx,
+                        false,
+                        format!("Falta {} · original", req.direction),
+                        Some(0.),
+                    );
                 }
             }
         });
@@ -279,6 +261,7 @@ fn run(
                 |s| progress(tx, true, s, Some(1.)),
             )
         });
+        let detector = Detector::load(&cfg.models).unwrap_or_default();
         let mut id = 1;
         let mut previous = None;
         let mut mixed = false;
@@ -340,16 +323,23 @@ fn run(
                 ),
                 Some(1.),
             );
-            if let Some(lang) = reliable(&text) {
-                mixed |= previous.is_some_and(|p| p != lang);
-                previous = Some(lang);
-            }
-            let direction = if segment.complete && live.model().is_some() && !mixed {
-                route(&text, previous)
-            } else {
-                None
-            };
             if !text.is_empty() {
+                let mut direction = None;
+                if segment.complete && live.model().is_some() {
+                    if mixed {
+                        progress(tx, false, "Habla mixta · original", Some(0.));
+                    } else {
+                        match detector.route(&text, previous) {
+                            Ok(pair) => direction = Some(pair),
+                            Err(reason) => progress(tx, false, reason, Some(0.)),
+                        }
+                    }
+                } else if !segment.complete {
+                    if let Some(lang) = detector.partial(&text) {
+                        mixed |= previous.is_some_and(|p| p != lang);
+                        previous = Some(lang);
+                    }
+                }
                 let _ = tx.send(Event::Original(
                     id,
                     text.clone(),
@@ -391,47 +381,50 @@ fn run(
     })
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn routes() {
-        let cases = [
-            (
-                "Buenos días a todos, hoy estamos hablando en español y queremos probar los subtítulos.",
-                Some("es-en"),
-            ),
-            (
-                "Good morning everyone. Today we are speaking English and testing the subtitles.",
-                Some("en-es"),
-            ),
-            (
-                "Bonjour à tous, aujourd'hui nous parlons français et nous allons tester les sous titres.",
-                None,
-            ),
-            ("Nós estamos falando português durante a transmissão de hoje.", None),
-            ("No", None),
-            ("Alex Morgan", None),
-            (
-                "Estamos haciendo la prueba del micrófono and now we are going to speak English",
-                None,
-            ),
-        ];
-        for (s, expected) in cases {
-            assert_eq!(route(s, None), expected, "{s} {:?}", detect(s));
-        }
-        assert_eq!(
-            route(
-                "Today we are speaking English and testing the subtitles.",
-                Some(Lang::Spa)
-            ),
-            None
-        );
-    }
-}
-
-#[cfg(test)]
 mod evaluation {
     use super::*;
+
+    #[test]
+    #[ignore = "requires prepared models, ONNX Runtime and an ES/EN/FR CAPTIONS_WAV"]
+    fn restart_translation_only() -> Result<()> {
+        let path = PathBuf::from(std::env::var("CAPTIONS_WAV")?);
+        let cfg = Config {
+            mode: "translation".into(),
+            ..Config::default()
+        };
+        for _ in 0..2 {
+            let session = Session::start(cfg.clone(), Some(path.clone()));
+            let mut captions = Vec::new();
+            loop {
+                match session.rx.recv_timeout(Duration::from_secs(60))? {
+                    Event::Translated(id, text) => {
+                        let caption = cfg.caption(
+                            &id.to_string(),
+                            "source",
+                            Some(&text),
+                            Duration::from_secs(5),
+                        )?;
+                        assert_eq!(caption.text, text);
+                        captions.push(id);
+                    }
+                    Event::Original(3, text, true, None) => {
+                        let caption = cfg.caption("3", &text, None, Duration::from_secs(5))?;
+                        assert_eq!(caption.text, text);
+                        captions.push(3);
+                    }
+                    Event::End(result) => {
+                        result?;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            captions.sort_unstable();
+            assert_eq!(captions, [1, 2, 3]);
+        }
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires local Fluid ONNX files and FLUID_EVAL_DIR with labelled WAV files"]
     fn labelled() -> Result<()> {
@@ -440,12 +433,13 @@ mod evaluation {
             serde_json::from_slice(&std::fs::read(folder.join("manifest.json"))?)?;
         let env = translate::runtime()?;
         let cfg = Config::default();
+        let detector = Detector::load(&cfg.models)?;
         let mut fluid = crate::speech::load(&cfg, &env)?;
         let (mut es_en, mut accepted, mut other, mut wrong) = (0, 0, 0, 0);
         for (idx, row) in rows.iter().enumerate() {
             let lang = row["lang"].as_str().unwrap();
             let result = fluid.transcribe_file(folder.join(row["file"].as_str().unwrap()), None)?;
-            let decision = route(&result.text, None);
+            let decision = detector.route(&result.text, None).ok();
             if matches!(lang, "es" | "en") {
                 es_en += 1;
                 if decision.is_some_and(|r| r.starts_with(lang)) {

@@ -24,7 +24,10 @@ pub fn prepare(
         } else {
             format!("hf/{}-", cfg.model)
         };
-        let files: Vec<_> = artifacts(&prefix).collect();
+        let mut files: Vec<_> = artifacts(&prefix).collect();
+        if !speech {
+            files.extend(artifacts("lid/"));
+        }
         ensure!(!files.is_empty(), "manifest missing");
         let total = files.iter().map(|r| r.1).sum::<u64>();
         let mut done = 0;
