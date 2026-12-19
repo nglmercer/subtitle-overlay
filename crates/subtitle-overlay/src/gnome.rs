@@ -18,12 +18,17 @@ impl Gnome {
         changes.set_nonblocking(true).map_err(native)?;
         writer.set_nonblocking(true).map_err(native)?;
         let proxy = Self::proxy(&connection)?.into_inner();
-        let mut signals = block_on(proxy.receive_signal("OutputsChanged")).map_err(native)?;
+        // Shell can disable or reload the extension while captions are idle.
+        // Refresh even without another upsert so callers learn of the outage.
+        let outputs = block_on(proxy.receive_signal("OutputsChanged")).map_err(native)?;
+        let owners = block_on(proxy.receive_owner_changed()).map_err(native)?;
+        let mut signals = outputs.map(|_| ()).or(owners.map(|_| ()));
         let listener = connection.inner().executor().spawn(
             async move {
                 while signals.next().await.is_some() {
                     let _ = writer.send(&[1]);
                 }
+                let _ = writer.send(&[1]);
             },
             "overlay-outputs",
         );

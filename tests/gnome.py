@@ -182,6 +182,40 @@ try:
     session.NotifyKeyboardKeycode(30, False)
     pump(0.4)
     o.poll()
+    assert o.capabilities()["generation"] == 1
+    o.display("one", "Before extension reload", 60)
+    pump(0.15)
+
+    def enabled(value):
+        sp.run(
+            [
+                "gsettings",
+                "set",
+                "org.gnome.shell",
+                "enabled-extensions",
+                "['subtitle-overlay@nglmercer']" if value else "[]",
+            ],
+            check=True,
+        )
+
+    def wait_connection(connected):
+        for _ in range(60):
+            pump(0.06)
+            o.poll()
+            caps = o.capabilities()
+            if caps["connected"] == connected:
+                return caps
+        raise TimeoutError(caps)
+
+    enabled(False)
+    assert not wait_connection(False)["outputs"]
+    enabled(True)
+    restored = wait_connection(True)
+    assert restored["generation"] == 2 and restored["outputs"]
+    print("PASS GNOME idle extension loss and reconnection", flush=True)
+    o.display("one", "After extension reload", 3)
+    pump(0.25)
+    o.poll()
     o.close()
     pump(0.25)
     print("received", events)

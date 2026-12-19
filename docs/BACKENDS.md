@@ -28,9 +28,12 @@ A separately installed, user-enabled GNOME Shell 51 extension receives bounded p
 | --- | --- | --- |
 | Xfwm 4.20 on Xvfb | X11 ARGB + Shape | Fullscreen input, virtual desktops, work area and managed client lists passed |
 | Plasma X11 | X11 ARGB + Shape | Pending |
-| Plasma Wayland, Sway, Hyprland, Niri, COSMIC | Layer Shell when advertised | Sway and virtual KWin exercised, others pending |
-| GNOME Wayland | Shell extension | GNOME 51.2 headless D-Bus, GTK pointer, scroll, drag, key and focus tests passed |
-| XWayland | Explicit opt-in, compositor-dependent | Sway under software rendering passed display and hide. Auto chose native Wayland | |
+| Xorg 21.1.26, dummy display and xcompmgr | X11 ARGB + Shape | GTK received virtual touch and pen pressure at glyph and transparent pixels. Empty ShapeInput verified |
+| Sway 1.12 and virtual KWin | Layer Shell | Input, monitor changes and scaling passed. Virtual KWin also passed touch. Private Sway passed session lock and unlock |
+| Niri 26.04 and COSMIC 1.12.0 | Layer Shell | Nested fullscreen GTK input and clearing passed |
+| Hyprland 0.57.2 | Layer Shell | Nested display, hide, show and TTL passed. Input delivery remains untested here |
+| GNOME Wayland | Shell extension | GNOME 51.2 headless D-Bus, GTK pointer, scroll, drag, key, focus and extension reload tests passed |
+| XWayland | Explicit opt-in, compositor-dependent | Sway under software rendering passed display and hide. Auto chose native Wayland. KWin virtual passed X11 touch, drag, keyboard, scroll and focus |
 | X11 without compositor | Transparency unavailable error | Passed on Xvfb |
 
 Discovery is authoritative at runtime, since protocol exposure and fullscreen policies differ by changes in compositor and configuration. Capture inclusion and screen sharing depend on compositor capture behavior.
