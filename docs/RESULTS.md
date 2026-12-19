@@ -14,6 +14,14 @@ The desktop client migrated to Rust and ONNX Runtime. These checks were performe
 | Tray | A Rust test created a private D-Bus watcher, verified registration and activation, and checked the four menu entries. This does not establish compatibility with every desktop panel |
 | Renderer | Fixed-font snapshots and the workspace tests passed. The native rendering crates are unchanged from the [previous platform tests](BACKENDS.md) |
 
+### Desktop redesign and review
+
+- In a fresh X11 profile, **Prepare & save** verified installed models. Reopening showed Voice with capture off. Switching to Spanish preserved the selected section. With an invalid color, switching language kept the draft and saving left the profile intact.
+- On a private PulseAudio source, the release app kept the same capture ID when switching from Spanish to English on Display and back through an external profile edit. Restarting capture in the same process used Vulkan. Separate CPU, Vulkan and unavailable-GPU replays passed. These tests used synthetic audio.
+- On headless Sway, the English guide opened, Ctrl+3 selected Text style, Ctrl+S wrote the profile, and an external language, model and color edit reloaded in Spanish. Alt+P showed the native overlay. A private D-Bus watcher read both sets of tray labels and the active microphone action.
+- Review found two ways to lose state. Changing language could discard a pending edit, and saving could overwrite a rejected external profile. The form is now validated before switching and saving compares the file with the last accepted version. Typed speech events also keep startup, listening and reconnection independent of translated messages.
+- A very short caption lifetime can expire before the translation arrives. The Display hint explains this constraint. Some Xvfb runs using GTK's Cairo renderer logged a GDK frame timing warning during interaction. The functional checks still passed.
+
 ### Concurrent loading and short captions
 
 A local harness started a fresh release process for each run, measured wall time through the second ready event (Fluid and both Tiny directions), and timed the first ES → EN result. The same 18-second synthetic ES/EN/FR WAV ran in translation-only mode without an overlay. Each backend ran in the order previous, concurrent, concurrent, previous, previous, concurrent. Values below are medians in milliseconds. The previous binary was built at `247a9ff`.
@@ -129,11 +137,12 @@ The default caps the encoder at six threads. These three measurements per settin
 
 ## Reproduce
 
-Run the [workspace checks](../CONTRIBUTING.md) first. The pixel comparison requires the exact DejaVu Sans, Noto Color Emoji and Noto Sans CJK JP files listed in the test. The tray test requires dbus-run-session.
+Run the [workspace checks](../CONTRIBUTING.md) first. The pixel comparison requires the exact DejaVu Sans, Noto Color Emoji and Noto Sans CJK JP files listed in the test. The tray test requires dbus-run-session. The localized form test below uses a private X11 display with Xvfb.
 
 ```sh
 cargo test --locked -p overlay-text pixel_snapshots -- --ignored
 cargo test --locked -p live-captions private_panel -- --ignored
+GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo xvfb-run -a cargo test --locked -p live-captions --bin live-captions localized_form_roundtrip -- --ignored --test-threads=1
 target/release/live-captions verify --model tiny
 target/release/live-captions --file fixture.wav --metrics --no-overlay
 ```

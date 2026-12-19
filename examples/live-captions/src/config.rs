@@ -1,3 +1,4 @@
+use crate::i18n::{tr, Language};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -26,6 +27,7 @@ pub fn path() -> PathBuf {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub language: Language,
     pub mic: String,
     // Runtime override for CLI diagnostics only. The desktop always probes Vulkan.
     #[serde(skip)]
@@ -74,6 +76,7 @@ impl Default for Config {
                 installed
             });
         Self {
+            language: Language::System,
             mic: "default".into(),
             speech_device: "vulkan".into(),
             mode: "bilingual".into(),
@@ -99,7 +102,7 @@ impl Default for Config {
 fn color(s: &str) -> Result<u32> {
     ensure!(
         s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit()),
-        "Color esperado #RRGGBB"
+        tr("Enter a color in #RRGGBB format", "Color esperado #RRGGBB")
     );
     Ok(0xff000000 | u32::from_str_radix(&s[1..], 16)?)
 }
@@ -113,12 +116,16 @@ impl Config {
         Self::parse(&bytes)
     }
     pub fn parse(bytes: &str) -> Result<Self> {
-        let mut table: toml::Table = toml::from_str(bytes)?;
+        let mut table: toml::Table = toml::from_str(bytes)
+            .context(tr("Check the TOML syntax", "Revisa la sintaxis TOML"))?;
         // Obsolete service and provisional prefix controls from the first desktop client.
         for field in ["fluid_dir", "translate_stable_prefix", "speech_device"] {
             table.remove(field);
         }
-        let mut c: Self = table.try_into()?;
+        let mut c: Self = table.try_into().context(tr(
+            "Invalid profile settings",
+            "Ajustes del perfil no válidos",
+        ))?;
         if let Ok(rest) = c.models.strip_prefix("~") {
             c.models = PathBuf::from(env::var_os("HOME").context("HOME")?).join(rest);
         }
@@ -135,33 +142,42 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             matches!(self.speech_device.as_str(), "vulkan" | "cpu"),
-            "Aceleración de voz no válida"
+            tr("Invalid speech backend", "Aceleración de voz no válida")
         );
         ensure!(
             matches!(self.model.as_str(), "tiny" | "small" | "base"),
-            "Modelo no válido"
+            tr("Invalid model", "Modelo no válido")
         );
         ensure!(
             matches!(self.mode.as_str(), "original" | "translation" | "bilingual"),
-            "Modo no válido"
+            tr("Invalid caption mode", "Modo no válido")
         );
         ensure!(
             matches!(self.backend.as_str(), "auto" | "x11" | "wayland" | "gnome"),
-            "Backend no válido"
+            tr("Invalid display backend", "Backend no válido")
         );
         ensure!(
             (200..=5000).contains(&self.partial_ms) && (300..=60000).contains(&self.ttl_ms),
-            "Duración no válida"
+            tr(
+                "Check the update interval and caption duration",
+                "Duración no válida"
+            )
         );
         ensure!(
             !self.monitor.trim().is_empty()
                 && !self.mic.trim().is_empty()
                 && !self.mic.contains('\0')
                 && self.models.is_absolute(),
-            "Revisa pantalla, micrófono y ruta absoluta de los modelos"
+            tr(
+                "Check the monitor, microphone and absolute model path",
+                "Revisa pantalla, micrófono y ruta absoluta de los modelos"
+            )
         );
         color(&self.translation_color)?;
-        self.style()?.validate()?;
+        self.style()?.validate().context(tr(
+            "Check the text size, margins and line limits",
+            "Revisa el tamaño del texto, los márgenes y las líneas",
+        ))?;
         Ok(())
     }
     #[cfg(any(test, feature = "desktop"))]
@@ -246,6 +262,24 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn language_roundtrip() -> Result<()> {
+        assert_eq!(Config::parse("")?.language, Language::System);
+        for (code, language) in [
+            ("es", Language::Spanish),
+            ("en", Language::English),
+            ("system", Language::System),
+        ] {
+            let cfg = Config::parse(&format!("language='{code}'"))?;
+            assert_eq!(cfg.language, language);
+            assert_eq!(Config::parse(&toml::to_string(&cfg)?)?, cfg);
+            #[cfg(feature = "desktop")]
+            assert!(!cfg.needs_restart(&Config::default()));
+        }
+        assert!(Config::parse("language='unsupported'").is_err());
+        Ok(())
+    }
+
     #[test]
     fn config_roundtrip() -> Result<()> {
         let d = tempfile::tempdir()?;

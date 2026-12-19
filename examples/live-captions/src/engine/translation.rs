@@ -1,5 +1,5 @@
 use super::{progress, Event, Request, Settings};
-use crate::{config::Config, translate::Translator};
+use crate::{config::Config, i18n::tr, translate::Translator};
 use ort::environment::Environment;
 use std::{
     sync::mpsc::{self, Receiver, Sender},
@@ -25,32 +25,40 @@ pub(super) fn serve(
             pair.clear();
             loaded = target;
             if let Some(name) = &loaded {
-                progress(tx, false, format!("Cargando {name} · ES ↔ EN"), None);
+                progress(
+                    tx,
+                    false,
+                    format!("{} {name} · ES ↔ EN", tr("Loading", "Cargando")),
+                    None,
+                );
                 // Independent directories and ONNX sessions. Join both before
                 // serving requests so a partial failure keeps the other route.
                 let load = |direction| Translator::open(env, &cfg.models, name, direction);
                 let results = thread::scope(|scope| {
                     let es = scope.spawn(|| load("es-en"));
                     let en = load("en-es");
-                    let es = es
-                        .join()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Error al cargar ES → EN")));
+                    let es = es.join().unwrap_or_else(|_| {
+                        Err(anyhow::anyhow!(tr(
+                            "Could not load ES → EN",
+                            "Error al cargar ES → EN"
+                        )))
+                    });
                     [("es-en", es), ("en-es", en)]
                 });
                 for (direction, result) in results {
                     match result {
                         Ok(model) => pair.push((direction, model)),
-                        Err(e) => progress(tx, false, format!("Sin {direction} · {e}"), Some(0.)),
+                        Err(e) => progress(tx, false, format!("{direction} · {e}"), Some(0.)),
                     }
                 }
             }
-            let ready = match pair.len() {
-                2 => "Ambos sentidos listos",
-                1 => "Un sentido disponible",
-                _ if loaded.is_some() => "Faltan modelos · se mostrará el original",
-                _ => "Solo original",
-            };
-            progress(tx, false, ready, Some(pair.len() as f64 / 2.));
+            if loaded != live.model() {
+                continue;
+            }
+            let _ = tx.send(Event::Models {
+                enabled: loaded.is_some(),
+                count: pair.len(),
+            });
         }
         let req = match mt.recv_timeout(Duration::from_millis(100)) {
             Ok(request) => request,
@@ -68,7 +76,12 @@ pub(super) fn serve(
             continue;
         }
         if let Some((direction, model)) = pair.iter_mut().find(|(d, _)| *d == req.direction) {
-            progress(tx, false, format!("Traduciendo {direction}"), None);
+            progress(
+                tx,
+                false,
+                format!("{} {direction}", tr("Translating", "Traduciendo")),
+                None,
+            );
             let start = Instant::now();
             match model.translate(&req.text) {
                 Ok(t)
@@ -86,7 +99,12 @@ pub(super) fn serve(
                 }
                 _ => {
                     let _ = tx.send(Event::Fallback(req.id));
-                    progress(tx, false, "Se conserva el original", Some(0.));
+                    progress(
+                        tx,
+                        false,
+                        tr("Showing original", "Se conserva el original"),
+                        Some(0.),
+                    );
                 }
             }
         } else {
@@ -94,7 +112,11 @@ pub(super) fn serve(
             progress(
                 tx,
                 false,
-                format!("Falta {} · original", req.direction),
+                format!(
+                    "{} · {}",
+                    req.direction,
+                    tr("Unavailable · original", "No disponible · original")
+                ),
                 Some(0.),
             );
         }

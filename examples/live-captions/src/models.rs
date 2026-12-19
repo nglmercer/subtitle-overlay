@@ -1,4 +1,4 @@
-use crate::{config::Config, graph};
+use crate::{config::Config, graph, i18n::tr};
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,7 +20,10 @@ pub fn prepare(
             continue;
         }
         let files = selected(cfg, speech);
-        ensure!(!files.is_empty(), "manifest missing");
+        ensure!(
+            !files.is_empty(),
+            tr("Model manifest missing", "Falta el manifiesto de modelos")
+        );
         let total = files.iter().map(|r| r.1).sum::<u64>();
         let mut done = 0;
         for (rel, size, hash, url) in files {
@@ -30,13 +33,25 @@ pub fn prepare(
             if !verified(&path, size, hash)? {
                 ensure!(
                     download,
-                    "Falta el archivo o no coincide su SHA-256: {}",
+                    "{} · {}",
+                    tr(
+                        "Missing file or SHA-256 mismatch",
+                        "Falta el archivo o no coincide su SHA-256"
+                    ),
                     path.display()
                 );
-                let folder = path.parent().context("model directory")?;
+                let folder = path
+                    .parent()
+                    .context(tr("Missing model directory", "Falta la carpeta de modelos"))?;
                 fs::create_dir_all(folder)?;
                 let mut temp = tempfile::NamedTempFile::new_in(folder)?;
-                let mut reader = ureq::get(url).call()?.into_body().into_reader();
+                let mut reader = ureq::get(url)
+                    .call()
+                    .with_context(|| {
+                        format!("{} {rel}", tr("Could not download", "No se pudo descargar"))
+                    })?
+                    .into_body()
+                    .into_reader();
                 let mut buf = vec![0; 256 * 1024];
                 let mut count = 0;
                 let mut digest = Sha256::new();
@@ -46,14 +61,18 @@ pub fn prepare(
                         break;
                     }
                     count += n as u64;
-                    ensure!(count <= size, "archivo demasiado grande");
+                    ensure!(
+                        count <= size,
+                        tr("File too large", "Archivo demasiado grande")
+                    );
                     digest.update(&buf[..n]);
                     temp.write_all(&buf[..n])?;
                     progress(speech, report(count), rel);
                 }
                 ensure!(
                     size == count && format!("{:x}", digest.finalize()) == hash,
-                    "checksum incorrecto {rel}"
+                    "{} · {rel}",
+                    tr("Checksum mismatch", "La suma de verificación no coincide")
                 );
                 temp.persist(path)?;
             }
@@ -64,7 +83,7 @@ pub fn prepare(
                 graph::export(&cfg.models.join("hf").join(format!("{}-{route}", cfg.model)))?;
             }
         }
-        progress(speech, 1., "Verificado");
+        progress(speech, 1., tr("Verified", "Verificado"));
     }
     Ok(())
 }
@@ -99,19 +118,26 @@ fn selected(cfg: &Config, speech: bool) -> Vec<Artifact> {
 }
 
 #[cfg(feature = "desktop")]
-pub fn pending_bytes(cfg: &Config) -> u64 {
+pub fn inventory(cfg: &Config) -> [(usize, usize, u64); 2] {
     // A quick estimate for setup. Preparation still checks every digest.
-    [true, false]
-        .into_iter()
-        .flat_map(|speech| selected(cfg, speech))
-        .filter(|(name, size, _, _)| {
-            !cfg.models
+    [true, false].map(|speech| {
+        let files = selected(cfg, speech);
+        let mut present = 0;
+        let mut missing_bytes = 0;
+        for &(name, size, _, _) in &files {
+            if cfg
+                .models
                 .join(name)
                 .metadata()
-                .is_ok_and(|m| m.len() == *size)
-        })
-        .map(|(_, size, _, _)| size)
-        .sum()
+                .is_ok_and(|m| m.is_file() && m.len() == size)
+            {
+                present += 1;
+            } else {
+                missing_bytes += size;
+            }
+        }
+        (present, files.len(), missing_bytes)
+    })
 }
 
 fn artifacts(prefix: &str) -> impl Iterator<Item = Artifact> + '_ {
@@ -133,7 +159,10 @@ pub fn available(root: &Path) -> Result<()> {
     for (name, size, _, _) in artifacts("onnx/fluid/") {
         ensure!(
             root.join(name).metadata().is_ok_and(|m| m.len() == size),
-            "No se encontró el modelo de voz. Revisa la carpeta antes de cambiarla."
+            tr(
+                "Speech model missing. Check the selected folder.",
+                "No se encontró el modelo de voz. Revisa la carpeta seleccionada."
+            )
         );
     }
     Ok(())
@@ -144,16 +173,48 @@ pub fn check(root: &Path, prefix: &str) -> Result<()> {
     for (name, size, digest, _) in artifacts(prefix) {
         ensure!(
             verified(&root.join(name), size, digest)?,
-            "Falta o está dañado {name}. Usa Preparar modelos."
+            "{name} · {}",
+            tr(
+                "File missing or damaged. Prepare the models again.",
+                "Falta el archivo o está dañado. Vuelve a preparar los modelos."
+            )
         );
         count += 1;
     }
-    ensure!(count > 0, "Modelo desconocido");
+    ensure!(count > 0, tr("Unknown model", "Modelo desconocido"));
     Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn inventory_tracks_missing_files_and_mode() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut cfg = Config {
+            models: dir.path().to_owned(),
+            ..Config::default()
+        };
+        let [speech, translation] = inventory(&cfg);
+        assert_eq!(speech.0, 0);
+        assert!(speech.1 > 0 && speech.2 > 0);
+        assert_eq!(translation.0, 0);
+        assert!(translation.1 > 0 && translation.2 > 0);
+        let (name, size, _, _) = artifacts("lid/").next().unwrap();
+        fs::create_dir(dir.path().join("lid"))?;
+        let file = fs::File::create(dir.path().join(name))?;
+        file.set_len(size - 1)?;
+        assert_eq!(inventory(&cfg), [speech, translation]);
+        file.set_len(size)?;
+        assert_eq!(
+            inventory(&cfg),
+            [speech, (1, translation.1, translation.2 - size)]
+        );
+        cfg.mode = "original".into();
+        assert_eq!(inventory(&cfg), [speech, (0, 0, 0)]);
+        Ok(())
+    }
+
     #[test]
     fn corrupt() -> Result<()> {
         let dir = tempfile::tempdir()?;

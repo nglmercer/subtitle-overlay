@@ -1,4 +1,4 @@
-use crate::{config::Config, graph};
+use crate::{config::Config, graph, i18n::tr};
 use anyhow::Result;
 use ort::environment::Environment;
 use parakeet_rs::{ExecutionConfig, ParakeetTDT};
@@ -38,7 +38,10 @@ pub fn load(cfg: &Config, env: &Environment) -> Result<ParakeetTDT> {
     if std::env::var_os("FLUID_REFERENCE").is_none() {
         match accelerated(&root).and_then(|view| Ok(open(view.path())?)) {
             Ok(engine) => return Ok(engine),
-            Err(e) => eprintln!("Fluid · usando grafo original ({e})"),
+            Err(e) => eprintln!(
+                "Fluid · {} ({e})",
+                tr("Using original graph", "Usando el grafo original")
+            ),
         }
     }
     Ok(open(&root)?)

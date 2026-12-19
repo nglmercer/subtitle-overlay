@@ -5,6 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 use subtitle_overlay::Overlay;
+// Text content stays bilingual regardless of the interface locale.
+pub const SAMPLE: (&str, &str) = ("Buenos días a todos.", "Good morning, everyone.");
+
 struct Row {
     key: u64,
     text: String,
@@ -57,8 +60,8 @@ impl Display {
         self.rows.push_back(Row {
             key: 0,
             pending: false,
-            text: "Buenos días a todos.".into(),
-            translation: Some("Good morning, everyone.".into()),
+            text: SAMPLE.0.into(),
+            translation: Some(SAMPLE.1.into()),
             since: Instant::now(),
         });
         self.paint(cfg)

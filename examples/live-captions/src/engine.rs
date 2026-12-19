@@ -2,6 +2,7 @@ mod translation;
 use crate::{
     audio::{self, Segment},
     config::Config,
+    i18n::tr,
     language::Detector,
     translate,
 };
@@ -18,8 +19,55 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The UI responds to phase changes independently of localized labels.
+#[derive(Debug)]
+pub enum SpeechStatus {
+    Ready(&'static str),
+    CpuFallback(String),
+    Listening,
+    Reconnecting,
+}
+
+impl SpeechStatus {
+    pub fn message(&self) -> String {
+        match self {
+            Self::Ready(device) => format!("Fluid {device} {}", tr("ready", "listo")),
+            Self::CpuFallback(reason) => format!(
+                "{} ({reason})",
+                tr(
+                    "Vulkan unavailable · switching to CPU",
+                    "Vulkan no disponible · cambiando a CPU"
+                )
+            ),
+            Self::Listening => tr("Listening", "Escuchando").into(),
+            Self::Reconnecting => tr("Reconnecting microphone", "Reconectando micrófono").into(),
+        }
+    }
+
+    pub fn fraction(&self) -> Option<f64> {
+        match self {
+            Self::Ready(_) | Self::Listening => Some(1.),
+            Self::CpuFallback(_) | Self::Reconnecting => None,
+        }
+    }
+}
+
+pub fn model_status(enabled: bool, count: usize) -> &'static str {
+    match count {
+        2 => tr("Both directions ready", "Ambos sentidos listos"),
+        1 => tr("One direction available", "Un sentido disponible"),
+        _ if enabled => tr(
+            "Models missing · original only",
+            "Faltan modelos · solo original",
+        ),
+        _ => tr("Original only", "Solo original"),
+    }
+}
+
 #[derive(Debug)]
 pub enum Event {
+    Speech(SpeechStatus),
+    Models { enabled: bool, count: usize },
     Progress(bool, String, Option<f64>),
     Original(u64, String, bool, Option<&'static str>),
     Translated(u64, String),
@@ -115,7 +163,12 @@ fn run(
     live: &Settings,
 ) -> Result<()> {
     let active = || !stop.load(Ordering::Acquire);
-    progress(tx, true, "Cargando Fluid Speech", None);
+    progress(
+        tx,
+        true,
+        tr("Loading Fluid Speech", "Cargando Fluid Speech"),
+        None,
+    );
     let env = translate::runtime()?;
     let pending = AtomicUsize::new(0);
     thread::scope(|scope| -> Result<()> {
@@ -125,16 +178,11 @@ fn run(
         let mut gpu = None;
         let mut cpu = None;
         let fallback = |err: &anyhow::Error| {
-            progress(
-                tx,
-                true,
-                format!("Vulkan falló · se usará CPU ({err})"),
-                None,
-            )
+            let _ = tx.send(Event::Speech(SpeechStatus::CpuFallback(err.to_string())));
         };
         if cfg.speech_device == "vulkan" {
             crate::models::check(&cfg.models, "onnx/fluid/silero_vad.onnx")?;
-            progress(tx, true, "Preparando Vulkan", None);
+            progress(tx, true, tr("Preparing Vulkan", "Preparando Vulkan"), None);
             match crate::vulkan::Worker::start() {
                 Ok(worker) => gpu = Some(worker),
                 Err(err) => fallback(&err),
@@ -143,19 +191,8 @@ fn run(
         if gpu.is_none() {
             cpu = Some(crate::speech::load(&cfg, &env)?);
         }
-        let label = |using_gpu| {
-            if using_gpu {
-                "Fluid Vulkan"
-            } else {
-                "Fluid CPU"
-            }
-        };
-        progress(
-            tx,
-            true,
-            format!("{} listo", label(gpu.is_some())),
-            Some(1.),
-        );
+        let backend = |using_gpu| if using_gpu { "Vulkan" } else { "CPU" };
+        let _ = tx.send(Event::Speech(SpeechStatus::Ready(backend(gpu.is_some()))));
         if !active() {
             return Ok(());
         }
@@ -189,7 +226,9 @@ fn run(
                 &live.interval,
                 active,
                 &mut deliver,
-                |s| progress(tx, true, s, Some(1.)),
+                |s| {
+                    let _ = tx.send(Event::Speech(s));
+                },
             )
         });
         let detector = Detector::load(&cfg.models).unwrap_or_default();
@@ -212,9 +251,9 @@ fn run(
                 tx,
                 true,
                 if segment.complete {
-                    "Transcribiendo"
+                    tr("Transcribing", "Transcribiendo")
                 } else {
-                    "Avance de voz"
+                    tr("Partial transcript", "Avance de voz")
                 },
                 None,
             );
@@ -227,12 +266,16 @@ fn run(
                             gpu = None;
                             fallback(&err);
                             cpu = Some(crate::speech::load(cfg, env)?);
+                            let _ = tx.send(Event::Speech(SpeechStatus::Ready("CPU")));
                         }
                     }
                 }
-                let engine = cpu
-                    .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!("motor de voz no disponible"))?;
+                let engine = cpu.as_mut().ok_or_else(|| {
+                    anyhow::anyhow!(tr(
+                        "Speech engine unavailable",
+                        "Motor de voz no disponible"
+                    ))
+                })?;
                 Ok(engine.transcribe_samples(segment.pcm, 16000, 1, None)?.text)
             })();
             let text = match outcome {
@@ -248,8 +291,8 @@ fn run(
                 tx,
                 true,
                 format!(
-                    "{} · {} ms",
-                    label(gpu.is_some()),
+                    "Fluid {} · {} ms",
+                    backend(gpu.is_some()),
                     start.elapsed().as_millis()
                 ),
                 Some(1.),
@@ -280,7 +323,12 @@ fn run(
                 if let Some(direction) = direction {
                     if let Some(translated) = direct {
                         let _ = tx.send(Event::Translated(id, translated));
-                        progress(tx, false, format!("{direction} · Diccionario"), Some(1.));
+                        progress(
+                            tx,
+                            false,
+                            format!("{direction} · {}", tr("Dictionary", "Diccionario")),
+                            Some(1.),
+                        );
                     } else {
                         let req = Request {
                             id,
@@ -290,12 +338,20 @@ fn run(
                                 + Duration::from_millis(live.ttl.load(Ordering::Acquire)),
                         };
                         if replay {
-                            send_mt
-                                .send(req)
-                                .map_err(|_| anyhow::anyhow!("Traductor detenido"))?;
+                            send_mt.send(req).map_err(|_| {
+                                anyhow::anyhow!(tr(
+                                    "Translation worker stopped",
+                                    "Traductor detenido"
+                                ))
+                            })?;
                         } else if send_mt.try_send(req).is_err() {
                             let _ = tx.send(Event::Fallback(id));
-                            progress(tx, false, "Cola llena · solo original", Some(0.));
+                            progress(
+                                tx,
+                                false,
+                                tr("Queue full · original only", "Cola llena · solo original"),
+                                Some(0.),
+                            );
                         }
                     }
                 }
@@ -310,10 +366,10 @@ fn run(
         drop(send_mt);
         capture
             .join()
-            .map_err(|_| anyhow::anyhow!("audio detenido"))??;
+            .map_err(|_| anyhow::anyhow!(tr("Audio stopped", "Audio detenido")))??;
         worker
             .join()
-            .map_err(|_| anyhow::anyhow!("traductor detenido"))?;
+            .map_err(|_| anyhow::anyhow!(tr("Translation worker stopped", "Traductor detenido")))?;
         if let Some(e) = failure {
             return Err(e);
         }

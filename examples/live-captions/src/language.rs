@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use fasttext_pure_rs::FastText;
 use std::path::Path;
 use whatlang::Lang;
@@ -71,11 +72,11 @@ impl Detector {
         mixed: bool,
     ) -> Result<(&'static str, Option<String>), &'static str> {
         if mixed {
-            return Err("Habla mixta · original");
+            return Err(tr("Mixed languages · original", "Habla mixta · original"));
         }
         if let Some((route, translated)) = crate::phrases::lookup(text) {
             if earlier.is_some_and(|lang| lang.direction() != Some(route)) {
-                return Err("Habla mixta · original");
+                return Err(tr("Mixed languages · original", "Habla mixta · original"));
             }
             return Ok((route, Some(translated)));
         }
@@ -87,17 +88,20 @@ impl Detector {
         text: &str,
         earlier: Option<Language>,
     ) -> Result<&'static str, &'static str> {
-        let lang = self
-            .identify(text, 0.60)
-            .ok_or("Idioma incierto · original")?;
-        let direction = lang.direction().ok_or("Otro idioma · original")?;
+        let lang = self.identify(text, 0.60).ok_or(tr(
+            "Language unclear · original",
+            "Idioma incierto · original",
+        ))?;
+        let direction = lang
+            .direction()
+            .ok_or(tr("Other language · original", "Otro idioma · original"))?;
         let words = text.split_whitespace().collect::<Vec<_>>();
         if earlier.is_some_and(|l| l != lang)
             || words
                 .windows(5)
                 .any(|w| self.identify(&w.join(" "), 0.85).is_some_and(|l| l != lang))
         {
-            return Err("Habla mixta · original");
+            return Err(tr("Mixed languages · original", "Habla mixta · original"));
         }
         Ok(direction)
     }

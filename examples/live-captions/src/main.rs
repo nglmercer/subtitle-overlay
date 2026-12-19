@@ -9,6 +9,7 @@ mod engine;
 #[cfg(feature = "desktop")]
 mod form;
 mod graph;
+mod i18n;
 mod language;
 mod models;
 mod phrases;
@@ -20,9 +21,58 @@ mod vulkan;
 use anyhow::{bail, Context, Result};
 use config::Config;
 use engine::{Event, Session};
+use i18n::{tr, Language};
 use std::{path::PathBuf, time::Duration};
 
+fn engine_name(speech: bool) -> &'static str {
+    if speech {
+        tr("Speech", "Voz")
+    } else {
+        tr("Translation", "Traducción")
+    }
+}
+
+fn report_progress(metrics: bool, speech: bool, text: &str, fraction: Option<f64>) {
+    if metrics {
+        println!(
+            "{}",
+            serde_json::json!({"engine":if speech{"speech"}else{"translation"},"progress":fraction})
+        );
+    }
+    eprintln!("{} · {text}", engine_name(speech));
+}
+
+fn show_help() {
+    let title = tr("Live Captions for Linux", "Subtítulos en vivo para Linux");
+    let usage = tr("Usage", "Uso");
+    let text = tr("TEXT", "TEXTO");
+    let device = tr("DEVICE", "DISPOSITIVO");
+    let options = tr("Options", "Opciones");
+    let path = tr("PATH", "RUTA");
+    let preference = tr(
+        "Set language = \"en\", \"es\" or \"system\" in the TOML profile.",
+        "Configura language = \"en\", \"es\" o \"system\" en el perfil TOML.",
+    );
+    println!(
+        "{title}
+
+{usage}
+  live-captions [gui|prepare|verify|preview|install]
+  live-captions translate es-en|en-es {text}
+  live-captions --file WAV | --mic {device}
+
+{options}
+  --config {path}  --models {path}
+  --model tiny|small|base  --speech-device cpu|vulkan
+  --mode bilingual|original|translation
+  --no-partials  --no-overlay  --metrics  --print-text
+
+{preference}"
+    );
+}
+
 fn main() -> Result<()> {
+    Language::System.activate();
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
     if args == ["--fluid-vulkan-worker"] {
         return vulkan::serve();
@@ -30,7 +80,11 @@ fn main() -> Result<()> {
     let mut take = |arg: &str| -> Result<Option<String>> {
         if let Some(i) = args.iter().position(|s| s == arg) {
             args.remove(i);
-            anyhow::ensure!(i < args.len(), "Falta valor para {arg}");
+            anyhow::ensure!(
+                i < args.len(),
+                "{} {arg}",
+                tr("Missing value for", "Falta el valor de")
+            );
             return Ok(Some(args.remove(i)));
         }
         Ok(None)
@@ -38,6 +92,12 @@ fn main() -> Result<()> {
     let path = take("--config")?
         .map(PathBuf::from)
         .unwrap_or_else(config::path);
+    // Even help and usage errors honor an explicit language preference.
+    // Keep the GUI and --help accessible when the profile needs repair.
+    let profile = Config::load(&path);
+    if let Ok(cfg) = &profile {
+        cfg.language.activate();
+    }
     let model = take("--model")?;
     let speech_device = take("--speech-device")?;
     let root = take("--models")?;
@@ -65,21 +125,30 @@ fn main() -> Result<()> {
             "gui"
         });
     if command == "--help" || command == "-h" {
-        println!("live-captions [gui|prepare|verify|preview|install|translate ROUTE TEXT|--file WAV|--mic default] [--config PATH] [--models PATH] [--model tiny|small|base] [--speech-device cpu|vulkan] [--mode bilingual|original|translation] [--no-partials] [--no-overlay] [--metrics] [--print-text]");
+        show_help();
         return Ok(());
     }
-    anyhow::ensure!(file.is_none() || mic.is_none(), "Elige una sola fuente");
+    anyhow::ensure!(
+        file.is_none() || mic.is_none(),
+        tr(
+            "Choose a single audio source",
+            "Elige una sola fuente de audio"
+        )
+    );
     anyhow::ensure!(
         args.len() <= 1 || (command == "translate" && args.len() == 3),
-        "Argumentos no válidos"
+        tr("Invalid arguments", "Argumentos no válidos")
     );
     if command == "gui" {
         #[cfg(feature = "desktop")]
         return desktop::launch(path);
         #[cfg(not(feature = "desktop"))]
-        bail!("Compila con la función desktop")
+        bail!(tr(
+            "Build with the desktop feature",
+            "Compila con la función desktop"
+        ))
     }
-    let mut cfg = Config::load(&path)?;
+    let mut cfg = profile?;
     if let Some(device) = speech_device {
         cfg.speech_device = device;
     }
@@ -107,19 +176,21 @@ fn main() -> Result<()> {
             models::prepare(&cfg, command == "prepare", |speech, p, label| {
                 let pc = (p * 100.) as usize;
                 if pc != last {
-                    eprintln!(
-                        "{} {pc}% · {label}",
-                        if speech { "Voz" } else { "Traducción" }
-                    );
+                    eprintln!("{} {pc}% · {label}", engine_name(speech));
                     last = pc;
                 }
             })
         }
         "translate" => {
-            let route = args.get(1).context("es-en o en-es")?;
+            let route = args
+                .get(1)
+                .context(tr("Choose es-en or en-es", "Elige es-en o en-es"))?;
             anyhow::ensure!(
                 matches!(route.as_str(), "es-en" | "en-es"),
-                "Dirección no válida"
+                tr(
+                    "Invalid translation direction",
+                    "Dirección de traducción no válida"
+                )
             );
             let mut mt = translate::Translator::open(
                 &translate::runtime()?,
@@ -127,7 +198,13 @@ fn main() -> Result<()> {
                 &cfg.model,
                 route,
             )?;
-            println!("{}", mt.translate(args.get(2).context("Texto")?)?);
+            println!(
+                "{}",
+                mt.translate(args.get(2).context(tr(
+                    "Enter text to translate",
+                    "Escribe el texto que quieres traducir"
+                ))?)?
+            );
             Ok(())
         }
         "preview" => {
@@ -146,14 +223,17 @@ fn main() -> Result<()> {
             for event in &session.rx {
                 screen.update(&cfg, &event)?;
                 match event {
+                    Event::Models { enabled, count } => report_progress(
+                        metrics,
+                        false,
+                        engine::model_status(enabled, count),
+                        Some(count as f64 / 2.),
+                    ),
+                    Event::Speech(state) => {
+                        report_progress(metrics, true, &state.message(), state.fraction())
+                    }
                     Event::Progress(speech, text, fraction) => {
-                        if metrics {
-                            println!(
-                                "{}",
-                                serde_json::json!({"engine":if speech{"speech"}else{"translation"},"progress":fraction})
-                            );
-                        }
-                        eprintln!("{} · {text}", if speech { "Voz" } else { "Traducción" })
+                        report_progress(metrics, speech, &text, fraction)
                     }
                     Event::Original(id, text, done, route) => {
                         if metrics {
@@ -184,9 +264,15 @@ fn main() -> Result<()> {
                     }
                 }
             }
-            bail!("El motor se cerró de forma inesperada")
+            bail!(tr(
+                "The engine stopped unexpectedly",
+                "El motor se cerró de forma inesperada"
+            ))
         }
-        _ => bail!("Argumentos no válidos. Consulta --help"),
+        _ => bail!(tr(
+            "Invalid arguments. See --help",
+            "Argumentos no válidos. Consulta --help"
+        )),
     }
 }
 fn install() -> Result<()> {
@@ -197,6 +283,24 @@ fn install() -> Result<()> {
     let icon = data.join("captions.svg");
     std::fs::write(&icon, include_bytes!("../captions.svg"))?;
     let bin = std::env::current_exe()?;
-    std::fs::write(apps.join("io.github.nglmercer.SubtitleOverlay.desktop"),format!("[Desktop Entry]\nType=Application\nName=Live Captions\nName[es]=Subtítulos en vivo\nExec=\"{}\" gui\nIcon={}\nCategories=AudioVideo;Accessibility;\nTerminal=false\n",bin.display(),icon.display()))?;
+    let entry = format!(
+        r#"[Desktop Entry]
+Type=Application
+Name=Live Captions
+Name[es]=Subtítulos en vivo
+Comment=Transcribe and translate your speech locally
+Comment[es]=Transcribe y traduce tu voz en este equipo
+Exec="{}" gui
+Icon={}
+Categories=AudioVideo;Accessibility;
+Terminal=false
+"#,
+        bin.display(),
+        icon.display()
+    );
+    std::fs::write(
+        apps.join("io.github.nglmercer.SubtitleOverlay.desktop"),
+        entry,
+    )?;
     Ok(())
 }

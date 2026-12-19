@@ -1,0 +1,44 @@
+.config-page {
+    background: alpha(currentColor, 0.034);
+    border: 1px solid alpha(currentColor, 0.09);
+    border-radius: 14px;
+    padding: 18px 20px;
+}
+.config-page .field-label {font-weight: 600; font-size: 13px;}
+.config-page .field-note {font-size: 12px; opacity: 0.78;}
+.config-page .segments {
+    padding: 3px;
+    background: alpha(currentColor, 0.055);
+    border-radius: 11px;
+}
+.config-page .segments button {
+    min-height: 24px;
+    padding: 5px 8px;
+    font-weight: 600;
+    font-size: 13px;
+    border-radius: 8px;
+    box-shadow: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: inherit;
+}
+.config-page .segments button:hover {background: alpha(currentColor, 0.065);}
+.config-page .segments button:checked {
+    background: alpha(#24bba6, 0.17);
+    border-color: alpha(#24bba6, 0.54);
+}
+.config-page entry, .config-page spinbutton, .config-page combobox button, .config-page colorbutton button {
+    min-height: 28px;
+    border-radius: 8px;
+}
+.config-page entry, .config-page combobox button {
+    padding: 3px 10px;
+    font-weight: 400;
+}
+.config-page combobox entry {border-radius: 8px 0 0 8px;}
+.config-page combobox entry + button {border-radius: 0 8px 8px 0;}
+.config-page spinbutton button {padding: 2px 8px;}
+.config-page spinbutton text {padding: 3px 8px;}
+.config-page colorbutton button {padding: 3px 5px;}
+.config-page colorbutton colorswatch {min-width: 32px; min-height: 22px; border-radius: 5px;}
+.config-page switch:checked {background-color: #178a7f;}

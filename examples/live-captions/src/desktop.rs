@@ -1,25 +1,27 @@
+mod art;
 mod guide;
 mod panel;
+mod profile;
 use crate::{
     config::Config,
     display::Display,
-    engine::{Event, Session},
-    form::Form,
+    engine::{self, Event, Session, SpeechStatus},
+    i18n::{tr, Language},
     models,
     tray::Indicator,
 };
 use anyhow::{ensure, Result};
 use gtk::{glib, prelude::*, Box as Panel, Orientation::*};
 use ksni::blocking::TrayMethods;
-use panel::Dashboard;
+use panel::{Dashboard, Page};
+use profile::Profile;
 use std::{
     cell::Cell,
-    fs,
     path::PathBuf,
     rc::Rc,
     sync::mpsc::{self, Sender},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy)]
@@ -30,12 +32,41 @@ pub enum Action {
     Save,
     Reload,
     Install,
-    Guide,
     Setup,
+    Guide,
+    Navigate(Page),
+    Language(Language),
     Exit,
     Offline,
     Online,
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Off,
+    Starting,
+    Live,
+    Reconnecting,
+}
+impl Phase {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Off => tr("PREVIEW", "VISTA PREVIA"),
+            Self::Starting => tr("STARTING", "INICIANDO"),
+            Self::Live => tr("LIVE", "EN VIVO"),
+            Self::Reconnecting => tr("RECONNECTING", "RECONECTANDO"),
+        }
+    }
+    fn status(self) -> &'static str {
+        match self {
+            Self::Off => tr("Microphone off", "Micrófono apagado"),
+            Self::Starting => tr("Starting local engines…", "Iniciando motores locales…"),
+            Self::Live => tr("Listening · on this device", "Escuchando · en este equipo"),
+            Self::Reconnecting => tr("Reconnecting microphone…", "Reconectando micrófono…"),
+        }
+    }
+}
+
 struct Meter {
     panel: Panel,
     label: gtk::Label,
@@ -44,36 +75,23 @@ struct Meter {
 }
 impl Meter {
     fn new(name: &str, tag: &str, icon: &str) -> Self {
-        let panel = Panel::new(Vertical, 6);
+        let panel = Panel::new(Vertical, 7);
         panel.add_css_class("meter");
-        let title = Panel::new(Horizontal, 8);
+        let row = Panel::new(Horizontal, 8);
         let image = gtk::Image::from_icon_name(icon);
         image.add_css_class("accent");
-        title.append(&image);
-        title.append(
-            &gtk::Label::builder()
-                .label(name)
-                .xalign(0.)
-                .hexpand(true)
-                .css_classes(["heading"])
-                .build(),
-        );
-        title.append(
-            &gtk::Label::builder()
-                .label(tag)
-                .css_classes(["tag"])
-                .build(),
-        );
-        panel.append(&title);
-        let label = gtk::Label::builder()
-            .label("En espera")
-            .xalign(0.)
-            .ellipsize(gtk::pango::EllipsizeMode::Middle)
-            .max_width_chars(35)
-            .build();
+        row.append(&image);
+        let title = panel::label(name, "heading");
+        title.set_hexpand(true);
+        row.append(&title);
+        row.append(&panel::label(tag, "tag"));
+        panel.append(&row);
+        let label = panel::label(tr("Idle", "En espera"), "secondary");
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.set_max_width_chars(35);
+        panel.append(&label);
         let bar = gtk::ProgressBar::new();
         bar.set_pulse_step(0.06);
-        panel.append(&label);
         panel.append(&bar);
         Self {
             panel,
@@ -82,35 +100,42 @@ impl Meter {
             busy: false,
         }
     }
-    fn set(&mut self, msg: &str, p: Option<f64>) {
+    fn set(&mut self, msg: &str, progress: Option<f64>) {
         self.label.set_text(msg);
         self.label.set_tooltip_text(Some(msg));
-        self.busy = p.is_none();
-        if let Some(f) = p {
+        self.busy = progress.is_none();
+        if let Some(f) = progress {
             self.bar.set_fraction(f)
         } else {
             self.bar.pulse()
         }
     }
 }
+
 struct State {
-    path: PathBuf,
+    window: gtk::ApplicationWindow,
+    tx: Sender<Action>,
+    profile: Profile,
     cfg: Config,
-    previous: String,
-    form: Form,
+    mics: Vec<String>,
+    monitors: Vec<String>,
     session: Option<Session>,
     retiring: Vec<Session>,
-    exiting: Option<std::time::Instant>,
+    exiting: Option<Instant>,
     screen: Display,
     view: Dashboard,
     setup: Option<Config>,
+    onboarding: bool,
     redraw: bool,
     had_caption: bool,
+    phase: Phase,
     speech_backend: &'static str,
+    loaded: Option<(bool, usize)>,
     tray: Option<ksni::blocking::Handle<Indicator>>,
     available: Rc<Cell<bool>>,
     downloads: Option<mpsc::Receiver<Event>>,
 }
+
 impl State {
     fn retire(&mut self) {
         if let Some(session) = self.session.take() {
@@ -118,208 +143,267 @@ impl State {
             self.retiring.push(session);
         }
     }
-    fn stop(&mut self) {
+    fn phase(&mut self, phase: Phase) {
         self.redraw = true;
-        self.retire();
-        self.view.guide.prepare.set_sensitive(true);
-        self.view.caption_state.set_text("VISTA PREVIA");
-        self.screen = Display::default();
-        self.view.start.set_label("Iniciar micrófono");
-        self.view.start.remove_css_class("destructive-action");
-        if self.view.guiding() {
-            self.view.show_guide(&self.cfg, true);
+        self.phase = phase;
+        self.view.phase(phase);
+        self.view.status.set_text(phase.status());
+    }
+    fn meters(&mut self) {
+        if self.phase == Phase::Off {
+            for meter in &mut self.view.meters {
+                meter.set(tr("Idle", "En espera"), Some(0.));
+            }
+            return;
         }
-        self.view.preview.set_sensitive(true);
-        self.view.install.set_sensitive(true);
+        if self.phase == Phase::Live {
+            self.view.meters[0].set(
+                &format!(
+                    "{} · {}",
+                    self.speech_backend,
+                    tr("Listening", "Escuchando")
+                ),
+                Some(1.),
+            );
+        } else {
+            self.view.meters[0].set(self.phase.status(), None);
+        }
+        if let Some((enabled, count)) = self.loaded {
+            self.view.meters[1].set(
+                engine::model_status(enabled, count),
+                Some(count as f64 / 2.),
+            );
+        } else {
+            self.view.meters[1].set(tr("Loading models…", "Cargando modelos…"), None);
+        }
+    }
+    fn stop(&mut self) {
+        self.retire();
+        self.screen = Display::default();
+        self.phase(Phase::Off);
         if let Some(tray) = &self.tray {
             tray.update(|i| i.active = false);
         }
-        for meter in &mut self.view.meters {
-            meter.set("En espera", Some(0.))
+        self.meters();
+    }
+    fn start(&mut self, cfg: &Config) -> Result<()> {
+        let next = Display::new(cfg)?;
+        self.retire();
+        self.screen = next;
+        self.loaded = None;
+        self.speech_backend = "Fluid";
+        self.phase(Phase::Starting);
+        self.meters();
+        self.session = Some(Session::start(cfg.clone(), None));
+        if let Some(tray) = &self.tray {
+            tray.update(|i| i.active = true);
         }
-        self.view.status.set_text("Micrófono apagado");
+        Ok(())
+    }
+    fn load_form(&self) {
+        self.view.form.choices("mic", &self.mics);
+        self.view.form.choices("monitor", &self.monitors);
+        self.view.form.load(&self.cfg);
     }
     fn apply(&mut self, cfg: Config) -> Result<()> {
-        self.redraw = true;
-        let active = self.session.is_some();
-        if active {
-            if self.cfg.needs_restart(&cfg) {
-                crate::models::available(&cfg.models)?;
-
-                let next = Display::new(&cfg)?;
-                self.retire();
-                self.screen = next;
-                self.session = Some(Session::start(cfg.clone(), None));
-            } else {
-                self.screen.apply(&cfg, cfg.backend != self.cfg.backend)?;
+        let language_changed = self.cfg.language != cfg.language;
+        if self.cfg.needs_restart(&cfg) && self.session.is_some() {
+            models::available(&cfg.models)?;
+            self.start(&cfg)?;
+        } else {
+            let mut same_locale = self.cfg.clone();
+            same_locale.language = cfg.language;
+            if same_locale != cfg {
+                if self.session.is_some() || self.screen.latest(&self.cfg).is_some() {
+                    self.screen.apply(&cfg, cfg.backend != self.cfg.backend)?;
+                }
                 if let Some(session) = &self.session {
                     session.update(&cfg);
                 }
             }
         }
-        if !active && self.screen.latest(&self.cfg).is_some() {
-            self.screen.apply(&cfg, cfg.backend != self.cfg.backend)?;
-        }
-        self.form.partial_controls(&cfg);
-        if self.view.guiding() {
-            self.view.guide.refresh(&cfg);
-        }
+        self.redraw = true;
         self.cfg = cfg;
-        self.view.status.set_text(if active {
-            "Cambios aplicados · micrófono activo"
+        if language_changed {
+            self.cfg.language.activate();
+            let page = self.view.page;
+            self.view = Dashboard::build(&self.window, &self.profile.path, &self.tx, &self.cfg);
+            self.load_form();
+            self.view.navigate(page, &self.cfg, self.phase);
+            self.meters();
+            if let Some(tray) = &self.tray {
+                tray.update(|_| ());
+            }
         } else {
-            "Cambios aplicados · micrófono apagado"
-        });
+            self.view.form.partial_controls(&self.cfg);
+            if matches!(self.view.page, Page::Guide | Page::Models) {
+                self.view.guide.refresh(&self.cfg);
+            }
+        }
         Ok(())
     }
     fn reload(&mut self, force: bool) -> Result<()> {
-        let raw = match fs::read_to_string(&self.path) {
-            Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.into()),
-        };
-        if !force && raw == self.previous {
-            return Ok(());
-        }
-        let next = match Config::parse(&raw) {
-            Ok(c) => c,
-            Err(e) => {
-                self.previous = raw;
-                return Err(e);
+        if let Some((next, raw)) = self.profile.changed(force)? {
+            if self.cfg != next {
+                self.apply(next)?;
             }
-        };
-        if self.cfg != next {
-            self.apply(next)?;
+            self.profile.accept(raw);
+            self.view.form.load(&self.cfg);
+            self.view
+                .status
+                .set_text(tr("Profile reloaded", "Perfil recargado"));
         }
-        self.previous = raw;
-        self.form.load(&self.cfg);
         Ok(())
     }
-    fn action(&mut self, action: Action, window: &gtk::ApplicationWindow) -> Result<()> {
+    fn edit(&mut self, language: Option<Language>) -> Result<()> {
+        let mut next = self.view.form.read(&self.cfg)?;
+        if let Some(lang) = language {
+            next.language = lang;
+        }
+        if next != self.cfg {
+            self.apply(next)?;
+            self.view.status.set_text(tr(
+                "Applied · save to keep changes",
+                "Aplicado · guarda para conservar los cambios",
+            ));
+        }
+        Ok(())
+    }
+    fn action(&mut self, action: Action) -> Result<()> {
         if self.downloads.is_some()
             && !matches!(
                 action,
-                Action::Exit | Action::Open | Action::Online | Action::Offline | Action::Preview
+                Action::Exit | Action::Open | Action::Online | Action::Offline
             )
         {
             return Ok(());
         }
-        self.redraw = true;
         match action {
-            Action::Guide => self.view.show_guide(&self.cfg, !self.view.guiding()),
+            Action::Guide => {
+                let page = if self.view.page == Page::Guide {
+                    Page::Voice
+                } else {
+                    Page::Guide
+                };
+                self.view.navigate(page, &self.cfg, self.phase);
+            }
+            Action::Navigate(page) => self.view.navigate(page, &self.cfg, self.phase),
+            Action::Language(language) => {
+                if language != self.cfg.language {
+                    if let Err(err) = self.edit(Some(language)) {
+                        self.view.languages[self.cfg.language as usize].set_active(true);
+                        return Err(err);
+                    }
+                }
+            }
             Action::Online => self.available.set(true),
             Action::Offline => {
                 self.available.set(false);
-                window.present();
+                self.window.present();
             }
             Action::Exit => {
                 self.stop();
-                self.exiting = Some(std::time::Instant::now());
-                window.hide();
+                self.exiting = Some(Instant::now());
+                self.window.hide();
             }
-            Action::Open => window.present(),
+            Action::Open => self.window.present(),
             Action::Save => {
-                let cfg = self.form.read()?;
-                if self.cfg != cfg {
-                    self.apply(cfg)?;
-                }
-                self.cfg.save(&self.path)?;
-                self.previous = toml::to_string_pretty(&self.cfg)?;
-                self.form.reset();
-                self.view.status.set_text(if self.session.is_some() {
-                    "Guardado · micrófono activo"
-                } else {
-                    "Ajustes guardados · micrófono apagado"
-                });
+                self.edit(None)?;
+                self.profile.save(&self.cfg)?;
+                self.view.form.reset();
+                self.view
+                    .status
+                    .set_text(tr("Settings saved", "Ajustes guardados"));
             }
-            Action::Reload => {
-                if self.path.exists() {
-                    self.reload(true)?
-                } else {
-                    self.apply(Config::default())?;
-                    self.form.load(&self.cfg);
-                }
-            }
+            Action::Reload => self.reload(true)?,
             Action::Toggle if self.session.is_some() => self.stop(),
             Action::Toggle => {
-                ensure!(self.downloads.is_none(), "Espera a que termine la descarga");
-                let cfg = self.form.read()?;
-                self.screen = Display::new(&cfg)?;
-                self.form.reset();
-                self.session = Some(Session::start(cfg.clone(), None));
-                self.form.partial_controls(&cfg);
+                let cfg = self.view.form.read(&self.cfg)?;
+                self.start(&cfg)?;
+                self.view.form.reset();
+                self.view.form.partial_controls(&cfg);
                 self.cfg = cfg;
-                self.view.show_guide(&self.cfg, false);
-                self.view.caption_state.set_text("INICIANDO");
-                self.view.guide.prepare.set_sensitive(false);
-                self.view.start.set_label("Detener micrófono");
-                self.view.start.add_css_class("destructive-action");
-                self.view.preview.set_sensitive(false);
-                self.view.install.set_sensitive(false);
-                self.view.status.set_text("Iniciando captura local…");
-                if let Some(tray) = &self.tray {
-                    tray.update(|i| i.active = true);
+                if self.view.page == Page::Guide {
+                    self.view.navigate(Page::Voice, &self.cfg, self.phase);
                 }
             }
             Action::Preview => {
                 ensure!(
                     self.session.is_none(),
-                    "Detén la captura para usar la vista previa"
+                    tr(
+                        "Stop recording to test the overlay",
+                        "Detén la captura para probar la vista previa"
+                    )
                 );
-                self.screen.preview(&self.form.read()?)?;
-                self.view
-                    .status
-                    .set_text("Vista previa · micrófono apagado");
+                self.screen.preview(&self.view.form.read(&self.cfg)?)?;
+                self.view.status.set_text(tr(
+                    "Preview · microphone off",
+                    "Vista previa · micrófono apagado",
+                ));
             }
-            Action::Setup | Action::Install => {
-                ensure!(
-                    self.session.is_none() && self.downloads.is_none(),
-                    "Operación en curso"
-                );
-                let cfg = self.form.read()?;
-                let (tx, rx) = mpsc::channel();
-                self.downloads = Some(rx);
-                self.setup = matches!(action, Action::Setup).then(|| cfg.clone());
-                self.view.downloading(true);
-                self.form.widget.set_sensitive(false);
-                if self.view.guiding() {
-                    self.form.widget.set_visible(false);
-                }
-                if cfg.mode == "original" {
-                    self.view.meters[1].set("Solo original", Some(0.));
-                }
-                self.view
-                    .status
-                    .set_text("Verificando archivos locales y descargando los que falten…");
-                thread::spawn(move || {
-                    let mut last = None;
-                    let result = crate::translate::runtime().and_then(|_| {
-                        models::prepare(&cfg, true, |speech, fraction, name| {
-                            let percent = (fraction * 100.) as u32;
-                            if last == Some((speech, percent)) && fraction < 1. {
-                                return;
-                            }
-                            last = Some((speech, percent));
-                            let _ = tx.send(Event::Progress(
-                                speech,
-                                format!("{:.0}% · {name}", fraction * 100.),
-                                Some(fraction),
-                            ));
-                        })
-                    });
-                    let _ = tx.send(Event::End(result));
-                });
-            }
+            Action::Setup | Action::Install => self.prepare(matches!(action, Action::Setup))?,
         }
         Ok(())
     }
-    fn edit(&mut self) -> Result<()> {
-        let next = self.form.read()?;
-        if next != self.cfg {
-            self.apply(next)?;
+    fn prepare(&mut self, setup: bool) -> Result<()> {
+        ensure!(
+            self.session.is_none(),
+            tr("Stop the microphone first", "Detén el micrófono primero")
+        );
+        self.edit(None)?;
+        self.view.form.reset();
+        let cfg = self.cfg.clone();
+        let (tx, rx) = mpsc::channel();
+        self.downloads = Some(rx);
+        self.setup = setup.then(|| cfg.clone());
+        self.view.downloading(true);
+        self.meters();
+        if cfg.mode == "original" {
+            self.view.meters[1].set(tr("Original only", "Solo original"), Some(0.));
+        }
+        self.view.status.set_text(tr(
+            "Checking files and downloading missing models…",
+            "Verificando archivos y descargando modelos pendientes…",
+        ));
+        thread::spawn(move || {
+            let mut last = None;
+            let result = crate::translate::runtime().and_then(|_| {
+                models::prepare(&cfg, true, |speech, fraction, name| {
+                    let percent = (fraction * 100.) as u32;
+                    if last == Some((speech, percent)) && fraction < 1. {
+                        return;
+                    }
+                    last = Some((speech, percent));
+                    let _ = tx.send(Event::Progress(
+                        speech,
+                        format!("{percent}% · {name}"),
+                        Some(fraction),
+                    ));
+                })
+            });
+            let _ = tx.send(Event::End(result));
+        });
+        Ok(())
+    }
+    fn prepared(&mut self, result: Result<()>) -> Result<()> {
+        self.view.downloading(false);
+        self.onboarding = self.view.guide.refresh(&self.cfg);
+        let setup = self.setup.take();
+        for m in &mut self.view.meters {
+            m.busy = false;
+        }
+        result?;
+        if let Some(cfg) = setup {
+            self.profile.save(&cfg)?;
+            self.view.navigate(Page::Voice, &self.cfg, self.phase);
+            self.view.status.set_text(tr(
+                "Ready · start the microphone when you like",
+                "Todo listo · inicia el micrófono cuando quieras",
+            ));
+        } else {
             self.view
                 .status
-                .set_text("Cambios en vivo · pulsa Guardar para conservarlos");
+                .set_text(tr("Models verified", "Modelos verificados"));
         }
         Ok(())
     }
@@ -336,9 +420,9 @@ impl State {
         let (original, translation) = if self.session.is_some() {
             self.screen
                 .latest(&self.cfg)
-                .unwrap_or(("Escuchando…", None))
+                .unwrap_or((self.phase.status(), None))
         } else {
-            ("Buenos días a todos.", Some("Good morning, everyone."))
+            (crate::display::SAMPLE.0, Some(crate::display::SAMPLE.1))
         };
         let second = if self.cfg.mode == "original" {
             None
@@ -404,70 +488,47 @@ impl State {
             let event = match event {
                 Ok(event) => event,
                 Err(mpsc::TryRecvError::Empty) => break,
-                Err(_) => Event::End(Err(anyhow::anyhow!("Proceso interrumpido"))),
+                Err(_) => Event::End(Err(anyhow::anyhow!(tr(
+                    "Worker stopped unexpectedly",
+                    "Proceso interrumpido"
+                )))),
             };
             match event {
-                Event::Progress(voice, s, p) => {
-                    if voice && s == "Escuchando" {
-                        self.view.meters[0]
-                            .set(&format!("{} · Escuchando", self.speech_backend), Some(1.));
-                    } else {
-                        self.view.meters[usize::from(!voice)].set(&s, p);
+                Event::Speech(status) => {
+                    match status {
+                        SpeechStatus::Ready(backend) => {
+                            self.speech_backend = backend;
+                            if self.phase == Phase::Live {
+                                self.view.status.set_text(self.phase.status());
+                            }
+                        }
+                        SpeechStatus::Listening => self.phase(Phase::Live),
+                        SpeechStatus::Reconnecting => self.phase(Phase::Reconnecting),
+                        SpeechStatus::CpuFallback(_) => self.view.status.set_text(tr(
+                            "Vulkan unavailable · preparing CPU",
+                            "Vulkan no disponible · preparando CPU",
+                        )),
                     }
-                    if voice && s.starts_with("Fluid Vulkan") {
-                        self.speech_backend = "Vulkan";
-                    } else if voice && s.starts_with("Fluid CPU") {
-                        self.speech_backend = "CPU";
+                    let mut msg = status.message();
+                    if matches!(status, SpeechStatus::Listening) {
+                        msg = format!("{} · {msg}", self.speech_backend);
                     }
-                    if voice && s.starts_with("Vulkan falló") {
-                        self.view
-                            .status
-                            .set_text("Vulkan no está disponible · preparando CPU");
-                    }
-                    if voice && s == "Escuchando" {
-                        self.view.caption_state.set_text("EN VIVO");
-                        self.view
-                            .status
-                            .set_text("Micrófono activo · procesamiento local")
-                    }
+                    self.view.meters[0].set(&msg, status.fraction());
                 }
-                Event::End(r) => {
+                Event::Models { enabled, count } => {
+                    self.loaded = Some((enabled, count));
+                    self.view.meters[1].set(
+                        engine::model_status(enabled, count),
+                        Some(count as f64 / 2.),
+                    );
+                }
+                Event::Progress(voice, s, p) => self.view.meters[usize::from(!voice)].set(&s, p),
+                Event::End(result) => {
                     if self.downloads.take().is_some() {
-                        self.view.downloading(false);
-                        self.form.widget.set_visible(true);
-                        self.form.widget.set_sensitive(true);
-                        let setup = self.setup.take();
-                        for m in &mut self.view.meters {
-                            m.busy = false;
-                        }
-                        r?;
-                        if let Some(cfg) = setup {
-                            let disk = fs::read_to_string(&self.path).or_else(|e| {
-                                if e.kind() == std::io::ErrorKind::NotFound {
-                                    Ok(String::new())
-                                } else {
-                                    Err(e)
-                                }
-                            })?;
-                            ensure!(disk == self.previous, "El perfil cambió durante la preparación. Revisa los ajustes antes de guardar.");
-                            cfg.save(&self.path)?;
-                            self.previous = toml::to_string_pretty(&cfg)?;
-                            self.cfg = cfg;
-                            self.redraw = true;
-                            self.form.load(&self.cfg);
-                            self.view.show_guide(&self.cfg, false);
-                            self.view
-                                .status
-                                .set_text("Todo listo · pulsa Iniciar micrófono cuando quieras");
-                        } else {
-                            self.view.status.set_text("Modelos verificados");
-                        }
-                        break;
-                    } else {
-                        self.stop();
+                        return self.prepared(result);
                     }
-                    r?;
-                    break;
+                    self.stop();
+                    return result;
                 }
                 _ => {
                     self.screen.update(&self.cfg, &event)?;
@@ -490,24 +551,37 @@ fn window(app: &gtk::Application, path: PathBuf) {
     let (tx, rx) = mpsc::channel();
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("Subtítulos en vivo")
-        .default_width(790)
-        .default_height(768)
+        .default_width(972)
+        .default_height(760)
         .build();
     let style = gtk::CssProvider::new();
-    style.load_from_data(include_str!("desktop.css"));
+    style.load_from_data(concat!(
+        include_str!("desktop.css"),
+        "\n",
+        include_str!("form.css")
+    ));
     gtk::style_context_add_provider_for_display(
         &gtk::prelude::WidgetExt::display(&window),
         &style,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
-    let form = Form::build();
-    let view = Dashboard::build(&window, &path, &form, &tx);
+    let mut profile = Profile::new(path);
+    let mut cfg = Config::default();
+    let mut error = None;
+    match profile.changed(true) {
+        Ok(Some((loaded, raw))) => {
+            cfg = loaded;
+            profile.accept(raw);
+        }
+        Err(e) => error = Some(e),
+        Ok(None) => {}
+    }
+    cfg.language.activate();
+    let view = Dashboard::build(&window, &profile.path, &tx, &cfg);
     let mut outputs = vec!["all".to_owned()];
     if let Ok(overlay) = Config::default().overlay() {
         outputs.extend(overlay.outputs().into_iter().map(|m| m.name));
     }
-    form.choices("monitor", &outputs);
     let (sources_tx, sources) = mpsc::channel();
     thread::spawn(move || {
         let _ = sources_tx.send(crate::audio::sources());
@@ -531,6 +605,10 @@ fn window(app: &gtk::Application, path: PathBuf) {
         }
     });
     for (name, key, action) in [
+        ("voice", "<Control>1", Action::Navigate(Page::Voice)),
+        ("screen", "<Control>2", Action::Navigate(Page::Screen)),
+        ("text", "<Control>3", Action::Navigate(Page::Text)),
+        ("models", "<Control>4", Action::Navigate(Page::Models)),
         ("guide", "F1", Action::Guide),
         ("preview", "<Alt>p", Action::Preview),
         ("save", "<Control>s", Action::Save),
@@ -547,13 +625,18 @@ fn window(app: &gtk::Application, path: PathBuf) {
     let mut state = State {
         view,
         setup: None,
+        onboarding: false,
         redraw: true,
         had_caption: false,
         speech_backend: "Fluid",
-        cfg: Config::default(),
-        path,
-        previous: String::new(),
-        form,
+        window: window.clone(),
+        tx,
+        profile,
+        cfg,
+        monitors: outputs,
+        mics: vec![],
+        phase: Phase::Off,
+        loaded: None,
         session: None,
         retiring: Vec::new(),
         exiting: None,
@@ -562,17 +645,20 @@ fn window(app: &gtk::Application, path: PathBuf) {
         available,
         downloads: None,
     };
-    state.form.load(&state.cfg);
-    if let Err(e) = state.reload(true) {
-        state
-            .view
-            .status
-            .set_text(&format!("Configuración inválida · {e}"));
-    }
-    state.view.show_guide(
+    state.load_form();
+    let setup = !state.profile.path.exists() || state.view.guide.refresh(&state.cfg);
+    state.onboarding = setup;
+    state.view.navigate(
+        if setup { Page::Guide } else { Page::Voice },
         &state.cfg,
-        !state.path.exists() || models::pending_bytes(&state.cfg) > 0,
+        state.phase,
     );
+    if let Some(err) = error {
+        state.view.status.set_text(&format!(
+            "{} · {err}",
+            tr("Invalid profile", "Perfil no válido")
+        ));
+    }
     state.sample();
     window.present();
     let mut tick = 0;
@@ -581,14 +667,15 @@ fn window(app: &gtk::Application, path: PathBuf) {
             return glib::ControlFlow::Break;
         }
         if let Ok(list) = sources.try_recv() {
-            state.form.choices("mic", &list)
+            state.view.form.choices("mic", &list);
+            state.mics = list;
         }
         state.retiring.retain(|s| !s.finished());
         for action in rx.try_iter() {
             if state.exiting.is_some() {
                 break;
             }
-            if let Err(e) = state.action(action, &window) {
+            if let Err(e) = state.action(action) {
                 state.view.status.set_text(&format!("{e:#}"));
             }
         }
@@ -606,10 +693,13 @@ fn window(app: &gtk::Application, path: PathBuf) {
             tick = 0;
             if state.downloads.is_none() {
                 if let Err(e) = state.reload(false) {
-                    state
-                        .view
-                        .status
-                        .set_text(&format!("Se mantienen los ajustes anteriores · {e}"));
+                    state.view.status.set_text(&format!(
+                        "{} · {e}",
+                        tr(
+                            "Keeping previous settings",
+                            "Se mantienen los ajustes anteriores"
+                        )
+                    ));
                 }
             }
             if state.tray.as_ref().is_some_and(|t| t.is_closed()) && state.available.replace(false)
@@ -617,17 +707,20 @@ fn window(app: &gtk::Application, path: PathBuf) {
                 window.present();
             }
         }
-        if state.form.pending() {
-            if let Err(e) = state.edit() {
-                state
-                    .view
-                    .status
-                    .set_text(&format!("Revisa el ajuste · {e:#}"));
+        if state.downloads.is_none() && state.view.form.pending() {
+            if let Err(e) = state.edit(None) {
+                state.view.status.set_text(&format!(
+                    "{} · {e:#}",
+                    tr("Check settings", "Revisa el ajuste")
+                ));
             }
         }
         if let Err(e) = state.poll() {
             state.view.status.set_text(&format!("{e:#}"));
         }
+        state
+            .view
+            .onboarding(state.onboarding && state.session.is_none());
         state.sample();
         glib::ControlFlow::Continue
     });
@@ -650,7 +743,7 @@ pub fn launch(path: PathBuf) -> Result<()> {
     });
     ensure!(
         app.run_with_args(&["live-captions"]) == glib::ExitCode::SUCCESS,
-        "No se pudo iniciar GTK"
+        tr("Could not start GTK", "No se pudo iniciar GTK")
     );
     Ok(())
 }

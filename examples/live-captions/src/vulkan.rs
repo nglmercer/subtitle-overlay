@@ -1,5 +1,6 @@
 //! Optional Fluid GGUF backend. The GPU driver and native ABI live in a
 //! separate copy of this binary. A failed or stalled worker cannot take down GTK.
+use crate::i18n::tr;
 use anyhow::{ensure, Context, Result};
 use std::{
     env,
@@ -34,7 +35,7 @@ fn installation() -> Result<PathBuf> {
     }
     Ok(crate::config::data()
         .parent()
-        .context("data directory")?
+        .context(tr("Missing data directory", "Falta la carpeta de datos"))?
         .join("fluid-captions")
         .canonicalize()?)
 }
@@ -43,7 +44,10 @@ impl Worker {
     pub fn start() -> Result<Self> {
         let root = installation()?;
         let lib = root.join("vendor/parakeet.cpp/build");
-        ensure!(lib.join("libparakeet.so").is_file(), "Falta libparakeet.so");
+        ensure!(
+            lib.join("libparakeet.so").is_file(),
+            tr("Missing libparakeet.so", "Falta libparakeet.so")
+        );
         let (wire, child_socket) = UnixStream::pair()?;
         wire.set_read_timeout(Some(Duration::from_secs(20)))?;
         wire.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -51,6 +55,7 @@ impl Worker {
             .arg("--fluid-vulkan-worker")
             .env("FLUID_DIR", root)
             .env("PARAKEET_DEVICE", "Vulkan0")
+            .env("LANGUAGE", tr("en", "es"))
             .env("LD_LIBRARY_PATH", lib)
             .stdin(Stdio::from(OwnedFd::from(child_socket)))
             .stdout(Stdio::null())
@@ -60,13 +65,19 @@ impl Worker {
         worker
             .wire
             .read_exact(&mut ready)
-            .context("Vulkan no disponible")?;
-        ensure!(&ready == b"VK11", "Vulkan no disponible");
+            .context(tr("Vulkan unavailable", "Vulkan no disponible"))?;
+        ensure!(
+            &ready == b"VK11",
+            tr("Vulkan unavailable", "Vulkan no disponible")
+        );
         worker.wire.set_read_timeout(Some(Duration::from_secs(8)))?;
         Ok(worker)
     }
     pub fn transcribe(&mut self, pcm: &[f32]) -> Result<String> {
-        ensure!((1..=LIMIT).contains(&pcm.len()), "invalid audio length");
+        ensure!(
+            (1..=LIMIT).contains(&pcm.len()),
+            tr("Invalid audio length", "Duración de audio no válida")
+        );
         let mut frame = Vec::with_capacity(4 + pcm.len() * 4);
         frame.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
         for sample in pcm {
@@ -76,7 +87,10 @@ impl Worker {
         let mut len = [0; 4];
         self.wire.read_exact(&mut len)?;
         let n = u32::from_le_bytes(len) as usize;
-        ensure!(n <= 65536, "invalid GPU response");
+        ensure!(
+            n <= 65536,
+            tr("Invalid GPU response", "Respuesta no válida de la GPU")
+        );
         let mut text = vec![0; n];
         self.wire.read_exact(&mut text)?;
         Ok(String::from_utf8(text)?)
@@ -92,7 +106,10 @@ type Detect = unsafe extern "C" fn(Handle, *const f32, i32, i32, *const c_char) 
 
 pub fn serve() -> Result<()> {
     let mut wire = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
-    wire.peer_addr().context("private worker socket required")?;
+    wire.peer_addr().context(tr(
+        "Private worker socket required",
+        "Se necesita un socket privado para el proceso de voz",
+    ))?;
     let root = installation()?;
     let models = root.join("models");
     for (name, size, hash) in [
@@ -109,7 +126,8 @@ pub fn serve() -> Result<()> {
     ] {
         ensure!(
             crate::models::verified(&models.join(name), size, hash)?,
-            "missing or invalid {name}"
+            "{name} · {}",
+            tr("File missing or invalid", "Archivo ausente o no válido")
         );
     }
     // SAFETY: The trusted native installation exposes the parakeet.cpp ABI 11
@@ -119,7 +137,13 @@ pub fn serve() -> Result<()> {
         unsafe { libloading::Library::new(root.join("vendor/parakeet.cpp/build/libparakeet.so"))? };
     let (load, free, release, detect, transcribe) = unsafe {
         let version = lib.get::<unsafe extern "C" fn() -> i32>("parakeet_capi_abi_version")?;
-        ensure!(version() == 11, "libparakeet ABI 11 required");
+        ensure!(
+            version() == 11,
+            tr(
+                "libparakeet ABI 11 required",
+                "Se necesita libparakeet ABI 11"
+            )
+        );
         (
             *lib.get::<Load>("parakeet_capi_load")?,
             *lib.get::<Free>("parakeet_capi_free")?,
@@ -131,11 +155,18 @@ pub fn serve() -> Result<()> {
     let open = |name: &str| -> Result<Handle> {
         let path = CString::new(models.join(name).as_os_str().as_encoded_bytes())?;
         let ctx = unsafe { load(path.as_ptr()) };
-        ensure!(!ctx.is_null(), "error opening {name}");
+        ensure!(
+            !ctx.is_null(),
+            "{} {name}",
+            tr("Could not open", "No se pudo abrir")
+        );
         Ok(ctx)
     };
     let take = |p: *mut c_char| -> Result<Vec<u8>> {
-        ensure!(!p.is_null(), "GPU inference failed");
+        ensure!(
+            !p.is_null(),
+            tr("GPU inference failed", "Falló la inferencia en la GPU")
+        );
         // The ABI transfers ownership of each NUL-terminated string to us.
         let bytes = unsafe { CStr::from_ptr(p).to_bytes().to_owned() };
         unsafe { release(p) };
@@ -149,7 +180,10 @@ pub fn serve() -> Result<()> {
     let result = take(result);
     unsafe { free(vad) };
     let probe: serde_json::Value = serde_json::from_slice(&result?)?;
-    ensure!(probe["backend"] == "Vulkan0", "Vulkan0 unavailable");
+    ensure!(
+        probe["backend"] == "Vulkan0",
+        tr("Vulkan0 unavailable", "Vulkan0 no disponible")
+    );
     let ctx = open(ASR)?;
     let result = (|| -> Result<()> {
         wire.write_all(b"VK11")?;
@@ -157,7 +191,10 @@ pub fn serve() -> Result<()> {
             let mut len = [0; 4];
             wire.read_exact(&mut len)?;
             let n = u32::from_le_bytes(len) as usize;
-            ensure!((1..=LIMIT).contains(&n), "invalid frame");
+            ensure!(
+                (1..=LIMIT).contains(&n),
+                tr("Invalid audio frame", "Bloque de audio no válido")
+            );
             let mut bytes = vec![0; n * 4];
             wire.read_exact(&mut bytes)?;
             let samples = bytes
@@ -167,7 +204,10 @@ pub fn serve() -> Result<()> {
                 .map(|b| f32::from_le_bytes(*b))
                 .collect::<Vec<_>>();
             let text = take(unsafe { transcribe(ctx, samples.as_ptr(), n as i32, 16000, 0) })?;
-            ensure!(text.len() <= 65536, "oversized response");
+            ensure!(
+                text.len() <= 65536,
+                tr("Response too large", "Respuesta demasiado grande")
+            );
             wire.write_all(&(text.len() as u32).to_le_bytes())?;
             wire.write_all(&text)?;
         }

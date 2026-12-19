@@ -1,5 +1,6 @@
 //! Small ONNX opset 17 writer for the Marian checkpoints. Tensor data stays
 //! in the original safetensors file via ONNX external_data byte ranges.
+use crate::i18n::tr;
 use anyhow::{ensure, Context, Result};
 use prost::Message;
 use serde::Deserialize;
@@ -359,13 +360,22 @@ pub fn export(dir: &Path) -> Result<()> {
             && cfg.decoder_layers <= 12
             && cfg.encoder_attention_heads > 0
             && cfg.decoder_attention_heads > 0,
-        "unsupported Marian architecture"
+        tr(
+            "Unsupported Marian architecture",
+            "Arquitectura Marian incompatible"
+        )
     );
     let mut file = std::fs::File::open(dir.join("model.safetensors"))?;
     let mut len = [0; 8];
     file.read_exact(&mut len)?;
     let n = u64::from_le_bytes(len);
-    ensure!(n < 1 << 20, "oversized safetensors header");
+    ensure!(
+        n < 1 << 20,
+        tr(
+            "Safetensors header too large",
+            "Cabecera de safetensors demasiado grande"
+        )
+    );
     let mut header = vec![0; n as usize];
     file.read_exact(&mut header)?;
     let data: std::collections::BTreeMap<String, serde_json::Value> =
@@ -395,7 +405,8 @@ pub fn export(dir: &Path) -> Result<()> {
                 h.dtype == "F32"
                     && end > start
                     && end <= file.metadata()?.len().saturating_sub(n + 8),
-                "invalid checkpoint tensor {key}"
+                "{} · {key}",
+                tr("Invalid model tensor", "Tensor de modelo no válido")
             );
             let external = [
                 ("location", "model.safetensors".into()),
@@ -429,7 +440,10 @@ pub fn export(dir: &Path) -> Result<()> {
         }
         let temp = tempfile::NamedTempFile::new_in(dir)?;
         std::fs::write(temp.path(), data)?;
-        temp.persist(output).context("saving ONNX graph")?;
+        temp.persist(output).context(tr(
+            "Could not save ONNX graph",
+            "No se pudo guardar el grafo ONNX",
+        ))?;
     }
     Ok(())
 }
@@ -451,9 +465,10 @@ fn rewrite(
         let (tag, wire) = decode_key(&mut bytes)?;
         if tag == field && wire == WireType::LengthDelimited {
             let n = usize::try_from(decode_varint(&mut bytes)?)?;
-            let (chunk, rest) = bytes
-                .split_at_checked(n)
-                .context("invalid ONNX field length")?;
+            let (chunk, rest) = bytes.split_at_checked(n).context(tr(
+                "Invalid ONNX field length",
+                "Longitud de campo ONNX no válida",
+            ))?;
             bytes = rest;
             let next = map(chunk)?;
             encode_key(tag, wire, &mut out);
@@ -499,6 +514,9 @@ pub fn fast_speech(model: &[u8], expected: usize) -> Result<Vec<u8>> {
             Ok(data)
         })
     })?;
-    ensure!(changed == expected, "unexpected Fluid graph");
+    ensure!(
+        changed == expected,
+        tr("Unexpected Fluid graph", "Grafo de Fluid inesperado")
+    );
     Ok(data)
 }

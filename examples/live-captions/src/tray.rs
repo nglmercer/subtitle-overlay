@@ -1,4 +1,4 @@
-use crate::desktop::Action;
+use crate::{desktop::Action, i18n::tr};
 use ksni::{menu::StandardItem, MenuItem, Tray};
 use std::sync::mpsc::Sender;
 
@@ -11,7 +11,7 @@ impl Tray for Indicator {
         "subtitle-overlay".into()
     }
     fn title(&self) -> String {
-        "Subtítulos en vivo".into()
+        tr("Live Captions", "Subtítulos en vivo").into()
     }
     fn icon_name(&self) -> String {
         if self.active {
@@ -33,17 +33,17 @@ impl Tray for Indicator {
     }
     fn menu(&self) -> Vec<MenuItem<Self>> {
         [
-            ("Abrir ajustes", Action::Open),
+            (tr("Open settings", "Abrir ajustes"), Action::Open),
             (
                 if self.active {
-                    "Detener micrófono"
+                    tr("Stop microphone", "Detener micrófono")
                 } else {
-                    "Iniciar micrófono"
+                    tr("Start microphone", "Iniciar micrófono")
                 },
                 Action::Toggle,
             ),
-            ("Vista previa", Action::Preview),
-            ("Salir", Action::Exit),
+            (tr("Test overlay", "Probar en pantalla"), Action::Preview),
+            (tr("Quit", "Salir"), Action::Exit),
         ]
         .into_iter()
         .map(|(label, action)| {
@@ -63,6 +63,7 @@ impl Tray for Indicator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::Language;
     use ksni::blocking::TrayMethods;
     use std::{process::Command, sync::mpsc, time::Duration};
 
@@ -91,21 +92,57 @@ mod tests {
                 .serve_at("/StatusNotifierWatcher", Watcher(registered))?
                 .build()?;
             let (tx, actions) = mpsc::channel();
+            Language::Spanish.activate();
             let indicator = Indicator { tx, active: false }.spawn()?;
             let name = items.recv_timeout(Duration::from_secs(3))?;
-            let item = zbus::blocking::Proxy::new(
-                &connection,
-                name.as_str(),
-                "/StatusNotifierItem",
-                "org.kde.StatusNotifierItem",
-            )?;
+            // Read the live service after NewTitle, bypassing the proxy's property cache.
+            let item: zbus::blocking::Proxy<'_> = zbus::blocking::proxy::Builder::new(&connection)
+                .destination(name.as_str())?
+                .path("/StatusNotifierItem")?
+                .interface("org.kde.StatusNotifierItem")?
+                .cache_properties(zbus::proxy::CacheProperties::No)
+                .build()?;
             assert_eq!(item.get_property::<String>("Id")?, "subtitle-overlay");
             item.call::<_, _, ()>("Activate", &(0i32, 0i32))?;
             assert!(matches!(
                 actions.recv_timeout(Duration::from_secs(2))?,
                 Action::Open
             ));
-            assert_eq!(indicator.update(|tray| tray.menu().len()), Some(4));
+            assert_eq!(item.get_property::<String>("Title")?, "Subtítulos en vivo");
+            let menu = zbus::blocking::Proxy::new(
+                &connection,
+                name.as_str(),
+                "/MenuBar",
+                "com.canonical.dbusmenu",
+            )?;
+            let labels = || -> anyhow::Result<Vec<String>> {
+                type Properties = std::collections::HashMap<String, zbus::zvariant::OwnedValue>;
+                let entries: Vec<(i32, Properties)> =
+                    menu.call("GetGroupProperties", &(Vec::<i32>::new(), vec!["label"]))?;
+                Ok(entries
+                    .into_iter()
+                    .filter_map(|(_, mut props)| props.remove("label"))
+                    .map(String::try_from)
+                    .collect::<Result<_, _>>()?)
+            };
+            assert_eq!(
+                labels()?,
+                [
+                    "Abrir ajustes",
+                    "Iniciar micrófono",
+                    "Probar en pantalla",
+                    "Salir"
+                ]
+            );
+            Language::English.activate();
+            assert!(indicator.update(|_| ()).is_some());
+            assert_eq!(item.get_property::<String>("Title")?, "Live Captions");
+            assert_eq!(
+                labels()?,
+                ["Open settings", "Start microphone", "Test overlay", "Quit"]
+            );
+            assert!(indicator.update(|tray| tray.active = true).is_some());
+            assert_eq!(labels()?[1], "Stop microphone");
             indicator.shutdown().wait();
         } else {
             let status = Command::new("dbus-run-session")

@@ -1,6 +1,6 @@
 # Subtitle Overlay
 
-Passive Unicode captions for Linux. The Rust library draws text over composited X11 and Wayland applications without taking keyboard focus or occupying the input region. The optional **Subtítulos en vivo** desktop client transcribes speech locally, translates Spanish and English in both directions and displays other transcripts unchanged.
+Passive Unicode captions for Linux. The Rust library draws text over composited X11 and Wayland applications without taking keyboard focus or occupying the input region. The optional **Live Captions** desktop client transcribes speech locally, translates Spanish and English in both directions and displays other transcripts unchanged.
 
 [Guía en español](docs/DESKTOP.md) · [Rust API and C ABI](docs/LIBRARY.md) · [Compatibility](docs/BACKENDS.md) · [Results](docs/RESULTS.md)
 
@@ -30,7 +30,7 @@ Depend on `crates/subtitle-overlay` to embed the renderer. The optional app and 
 
 ## Desktop application
 
-![GTK4 settings, speech and translation progress](docs/desktop.png)
+![GTK4 settings, speech and translation progress](docs/desktop-en.png)
 
 Use Rust 1.92 or newer, a C toolchain, pkg-config, GTK 4 and libpulse development files. Voice and translation require the native ONNX Runtime shared library. Set `ORT_DYLIB_PATH` to its absolute path or install it as `~/.local/share/subtitle-overlay/libonnxruntime.so`. See [model setup](docs/MODELS.md).
 
@@ -40,9 +40,12 @@ target/release/live-captions install
 target/release/live-captions gui
 ```
 
-On first launch choose your microphone and caption mode, then click **Preparar y guardar**. Press **F1** to reopen the guide. The desktop probes the local [Fluid Vulkan installation](docs/MODELS.md#optional-vulkan-speech) on each start and falls back to ONNX on CPU automatically. Speech and both translation directions load concurrently. Short greetings and common replies can take the built-in dictionary path. Translation models and voice activity detection run through ONNX Runtime.
+1. In **Guide**, click **Choose input** to select a microphone, caption mode and translation model. Return with **F1**. **Prepare & save** checks ONNX Runtime, verifies local files, downloads missing or damaged models and saves the profile on success. Recording stays off.
+2. Use **Display** to place captions and **Text style** to change fonts and colors. **Test overlay** (**Alt+P**) shows a sample on the desktop without opening the microphone.
+3. Choose **Auto**, **EN** or **ES** in the sidebar. The window and tray change language immediately, independently of speech detection. **Save changes** (**Ctrl+S**) keeps the choice. External edits to the TOML profile reload automatically.
+4. Click **Start microphone** when ready. The two meters track recognition and translation separately. **Ctrl+1** through **Ctrl+4** open Voice, Display, Text style and Models. After changing translator size, use **Models → Prepare models** with the microphone off.
 
-**Vista previa** displays sample text without starting audio. **Preparar modelos** verifies or downloads Fluid Speech Pro, Silero VAD and the selected translation pair. **Guardar** writes the shared TOML profile. External edits reload in the desktop app. **Iniciar micrófono** starts capture explicitly.
+The desktop probes the local [Fluid Vulkan installation](docs/MODELS.md#optional-vulkan-speech) on each capture start and falls back to ONNX on CPU automatically. Speech and both translation directions load concurrently. Short greetings and common replies can use the built-in dictionary. Translation models and voice activity detection run through ONNX Runtime.
 
 See the [CLI and offline usage](examples/live-captions/README.md) and [example TOML](examples/live-captions/config.example.toml). The app uses GTK4 via gtk-rs, StatusNotifierItem via ksni and ONNX Runtime via ort. No separate speech service or interpreter is needed.
 

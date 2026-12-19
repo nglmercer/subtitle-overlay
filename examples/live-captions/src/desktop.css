@@ -1,59 +1,79 @@
-.captions {padding: 21px 26px 18px;}
-.logo {background: linear-gradient(145deg, #91f6d4, #3dcabb); border-radius: 12px;}
-.headline {font-weight: 750; font-size: 22px; letter-spacing: -0.45px;}
-.sample {
-    min-height: 110px;
-    background: linear-gradient(110deg, #102e32, #11252e 45%, #12242f 60%, #123335);
-    color: #f5ffff;
-    border: 1px solid #245055;
-    border-radius: 16px;
-    font-weight: 650;
+/* Preserve GTK's font, controls, focus rings and light/dark theme. */
+.captions {font-size: 14px;}
+.sidebar {min-width: 172px; padding: 24px 14px 20px; border-right: 1px solid alpha(currentColor,.105); background: alpha(currentColor,.025);}
+.brand-row {padding: 0 6px 24px;}
+.brand {background: linear-gradient(140deg, #91f6ce, #42d7c4); border-radius: 12px;}
+.brand-name {font-weight: 800; font-size: 17px; letter-spacing: -.4px;}
+.kicker {font-size: 10px; font-weight: 800; letter-spacing: 1.3px; opacity: .68; margin: 7px 12px 6px;}
+.captions button {font-weight: 550; padding: 7px 14px; border-radius: 9px;}
+.sidebar .destination {
+    border: 1px solid transparent; border-radius: 10px; padding: 10px 13px;
+    background: transparent; box-shadow: none; text-shadow: none; min-height: 21px;
 }
-.sample > box {padding: 14px 24px;}
-.eyebrow {font-size: 10px; font-weight: 800; color: #85ded3; letter-spacing: 1.8px;}
-.meter, .settings, .guide {
-    background: alpha(currentColor, 0.038);
-    border: 1px solid alpha(currentColor, 0.09);
-    border-radius: 14px;
-}
-.meter {padding: 11px 16px 13px;}
-.heading {font-weight: 700; font-size: 14px;}
-.meter .accent {color: #25b6a0;}
-.meter.translation .accent {color: #a292ec;}
-.meter .tag, .guide .tag, .guide .number {
-    background: alpha(#25b6a0,0.13);
-    border-radius: 7px;
+.destination .nav-icon {margin-right: 4px;}
+.sidebar .destination:hover {background: alpha(currentColor,.065);}
+.sidebar .destination.current {
+    background: alpha(#24bba6,.16); border-color: alpha(#24bba6,.22);
     font-weight: 700;
-    font-size: 11px;
-    padding: 3px 8px;
 }
-.meter.translation .tag {background: alpha(#a292ec, 0.16);}
+.sidebar .current .nav-icon {color: #21b59e;}
+.locale {margin-top: 4px; padding: 17px 5px 0; border-top: 1px solid alpha(currentColor,.12);}
+.languages {background: alpha(currentColor,.06); border-radius: 10px; padding: 3px;}
+.locale button {background: transparent; border: 1px solid transparent; box-shadow: none; padding: 5px 4px; min-width: 30px; font-size: 12px; font-weight: 650; border-radius: 8px;}
+.locale button:hover {background: alpha(currentColor,.08);}
+.locale button:checked {background: alpha(#24bba6,.18); border-color: alpha(#24bba6,.48);}
+.topbar {padding: 23px 26px 18px;}
+.headline {font-weight: 780; font-size: 23px; letter-spacing: -.5px;}
+.content {padding: 0 26px 16px;}
+.captions button.primary, .captions button.stop {
+    padding: 9px 16px; background: #63e4c3; color: #082c28; font-weight: 730;
+    border: 1px solid transparent; box-shadow: none; text-shadow: none;
+}
+.captions button.primary:hover {background: #8aeed5;}
+.captions button.primary:active {background: #3fc4ab;}
+.captions button.stop {background: #b73149; color: white;}
+.captions button.stop:hover {background: #c63c56;}
+.captions button:disabled {opacity: .58;}
+.stage {
+    min-height: 155px; border-radius: 17px; color: white;
+    background: linear-gradient(106deg, #0b2530, #101c2a 49%, #1a223e);
+    border: 1px solid alpha(#78e4d6,.22);
+}
+.canvas {padding: 13px 16px 18px;}
+.caption-state {font-size: 10px; font-weight: 800; letter-spacing: 1.5px; color: #9ae8dc; padding-left: 5px;}
+.lines {padding: 0 15px 13px; font-weight: 700;}
+.stage button.test-overlay {
+    padding: 3px 10px; font-size: 12px; font-weight: 600; color: #eef5ff;
+    background: alpha(white,.06); border: 1px solid alpha(white,.18); border-radius: 8px;
+    box-shadow: none; text-shadow: none;
+}
+.stage button.test-overlay:hover {background: alpha(white,.15);}
+.meter, .guide, .inventory {
+    background: alpha(currentColor,.034); border: 1px solid alpha(currentColor,.09); border-radius: 14px;
+}
+.meter {padding: 13px 16px;}
+.heading {font-weight: 700; font-size: 14px;}
+.secondary {font-size: 13px; opacity: .8;}
+.meter .accent {color: #24b89e;}
+.meter.translation .accent {color: #a18de6;}
+.meter .tag, .step-number {
+    background: alpha(#25b6a0,.14); border-radius: 7px;
+    font-weight: 700; font-size: 11px; padding: 3px 8px;
+}
+.meter.translation .tag {background: alpha(#a292ec,.17);}
 .meter progress {min-width: 0; min-height: 4px; border-radius: 4px; margin: 0; background: #27c6ac; border: none;}
 .meter.translation progress {background: #a696f1;}
-.meter trough {min-height: 4px; background: alpha(currentColor,0.10); border: none; border-radius: 4px;}
-.captions button {border-radius: 9px; padding: 6px 14px; font-weight: 550;}
-.captions button.suggested-action {background: #5de0bf; color: #082c27; border-color: transparent; font-weight: 750; box-shadow: none; text-shadow: none;}
-.captions button.suggested-action:hover {background: #8df1d5;}
-.captions button.destructive-action {background: #ad3a50; color: white; border-color: transparent;}
-.captions button.destructive-action:hover {background: #c44459;}
-.captions button:disabled {opacity: 0.55;}
-.settings {padding: 14px 18px 13px;}
-.settings stackswitcher {padding: 3px; border-radius: 10px; background: alpha(currentColor,0.055);}
-.settings stackswitcher button {
-    background: transparent; box-shadow: none; border: 1px solid transparent;
-    padding: 5px 12px; font-weight: 650; margin: 0; border-radius: 8px;
-}
-.settings stackswitcher button:hover {background: alpha(currentColor,0.045);}
-.settings stackswitcher button:checked {background: alpha(#26baa6,0.18); border-color: alpha(#26baa6,0.38);}
-.settings entry {padding: 2px 10px; border-radius: 8px;}
-.settings combobox button {border-radius: 8px; padding: 5px 10px; font-weight: 400;}
-.settings switch:checked {background-color: #178a7f;}
-.hint {font-size: 12px; opacity: 0.75;}
-.status {font-size: 13px; font-weight: 500;}
-.guide {padding: 15px 18px;}
-.guide-title {font-size: 18px; font-weight: 750;}
-.guide expander {margin-top: 3px;}
-.guide expander title {font-weight: 650;}
-/* Breeze's negative margins can produce a negative minimum slider size. */
+.meter trough {min-height: 4px; background: alpha(currentColor,.10); border: none; border-radius: 4px;}
+.guide {padding: 2px 18px;}
+.step {padding: 16px 0; border-bottom: 1px solid alpha(currentColor,.09);}
+.step-number {font-size: 14px; padding: 6px 10px; border-radius: 50%;}
+.help {padding: 14px 0;}
+.help title {font-size: 13px; font-weight: 600;}
+.inventory {padding: 18px 20px;}
+.file-count {font-size: 13px; font-weight: 600;}
+.footer {padding: 15px 26px 18px; border-top: 1px solid alpha(currentColor,.1);}
+.status {font-size: 13px; opacity: .85; margin-right: 8px;}
+.footer .save {font-weight: 700; background: alpha(#24bba6,.16); border: 1px solid alpha(#24bba6,.48); box-shadow: none;}
+.footer .save:hover {background: alpha(#24bba6,.25);}
 scrollbar.vertical slider {min-width: 8px;}
 scrollbar.horizontal slider {min-height: 8px;}

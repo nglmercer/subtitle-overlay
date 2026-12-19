@@ -1,278 +1,418 @@
-use crate::config::Config;
-use anyhow::Result;
+use crate::{config::Config, i18n::tr};
+use anyhow::{Context, Result};
 use gtk::{prelude::*, Box as Panel, Orientation::*};
 use std::{
     cell::Cell,
-    collections::HashMap,
+    path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
 };
+use subtitle_overlay::Placement;
 
 mod fields;
-use fields::{Options, SECTIONS};
+use fields::*;
 
-enum Field {
-    Input(gtk::Entry),
-    Choice(gtk::ComboBoxText, Options),
-    Toggle(gtk::Switch),
-}
+const MODES: [&str; 3] = ["bilingual", "original", "translation"];
+const POSITIONS: [Placement; 3] = [
+    Placement::TopCenter,
+    Placement::Center,
+    Placement::BottomCenter,
+];
+
 pub struct Form {
-    fields: HashMap<&'static str, Field>,
-    pub widget: Panel,
+    pub widget: gtk::Stack,
     edited: Rc<Cell<Option<Instant>>>,
+    mode: [gtk::ToggleButton; 3],
+    mic: gtk::ComboBoxText,
+    model: gtk::ComboBoxText,
+    partials: gtk::Switch,
+    partial_ms: gtk::SpinButton,
+    partial_hint: gtk::Label,
+    partial_state: gtk::Label,
+    backend: gtk::ComboBoxText,
+    monitor: gtk::ComboBoxText,
+    placement: [gtk::ToggleButton; 3],
+    margin: gtk::SpinButton,
+    max_width: gtk::SpinButton,
+    ttl_ms: gtk::SpinButton,
+    family: gtk::ComboBoxText,
+    font_size: gtk::SpinButton,
+    foreground: gtk::Entry,
+    translation_color: gtk::Entry,
+    outline_width: gtk::SpinButton,
+    max_lines: gtk::SpinButton,
+    models: gtk::Entry,
 }
+
 impl Form {
     pub fn build() -> Self {
-        let widget = Panel::new(Vertical, 12);
-        let tabs = gtk::Stack::builder()
+        let widget = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_duration(130)
             .vhomogeneous(false)
             .build();
-        let nav = gtk::StackSwitcher::builder()
-            .stack(&tabs)
-            .halign(gtk::Align::Fill)
-            .hexpand(true)
-            .build();
-        widget.add_css_class("settings");
-        widget.append(&nav);
-        widget.append(&tabs);
-        let mut fields = HashMap::new();
-        for (title, rows) in SECTIONS {
-            let grid = gtk::Grid::builder()
-                .column_spacing(20)
-                .row_spacing(8)
-                .build();
-            for (line, (key, label, values)) in rows.iter().enumerate() {
-                let label = gtk::Label::builder()
-                    .label(*label)
-                    .xalign(0.)
-                    .width_chars(23)
-                    .build();
-                let field = if *key == "partials" {
-                    Field::Toggle(gtk::Switch::builder().halign(gtk::Align::Start).build())
-                } else if !values.is_empty() {
-                    let list = gtk::ComboBoxText::new();
-                    for (id, name) in *values {
-                        list.append(Some(id), name);
-                    }
-                    Field::Choice(list, values)
-                } else if matches!(*key, "monitor" | "mic") {
-                    Field::Choice(gtk::ComboBoxText::with_entry(), &[])
-                } else {
-                    let input = gtk::Entry::new();
-                    if *key == "family" {
-                        input.set_placeholder_text(Some("Del sistema"));
-                    }
-                    Field::Input(input)
-                };
-                let control: &gtk::Widget = match &field {
-                    Field::Choice(c, _) => c.upcast_ref(),
-                    Field::Toggle(c) => c.upcast_ref(),
-                    Field::Input(c) => c.upcast_ref(),
-                };
-                control.set_hexpand(true);
-                label.set_mnemonic_widget(Some(control));
-                control.update_property(&[gtk::accessible::Property::Label(label.text().as_str())]);
-                grid.attach(&label, 0, line as i32, 1, 1);
-                if *key == "models" {
-                    let row = Panel::new(Horizontal, 8);
-                    row.append(control);
-                    let choose = gtk::Button::from_icon_name("folder-open-symbolic");
-                    choose.set_tooltip_text(Some("Elegir carpeta de modelos"));
-                    let entry = control.clone().downcast::<gtk::Entry>().unwrap();
-                    choose.connect_clicked(move |btn| {
-                        let window = btn
-                            .root()
-                            .and_then(|root| root.downcast::<gtk::Window>().ok());
-                        let dialog = gtk::FileChooserNative::new(
-                            Some("Carpeta de modelos"),
-                            window.as_ref(),
-                            gtk::FileChooserAction::SelectFolder,
-                            Some("Elegir"),
-                            Some("Cancelar"),
-                        );
-                        let _ = dialog.set_current_folder(Some(&gtk::gio::File::for_path(
-                            entry.text().as_str(),
-                        )));
-                        let field = entry.clone();
-                        dialog.connect_response(move |dialog, response| {
-                            if response == gtk::ResponseType::Accept {
-                                if let Some(folder) = dialog.file().and_then(|f| f.path()) {
-                                    field.set_text(&folder.to_string_lossy());
-                                }
-                            }
-                            dialog.destroy();
-                        });
-                        dialog.show();
-                    });
-                    row.append(&choose);
-                    grid.attach(&row, 1, line as i32, 1, 1);
-                } else if matches!(*key, "foreground" | "translation_color") {
-                    let row = Panel::new(Horizontal, 8);
-                    row.append(control);
-                    let picker = gtk::ColorButton::builder()
-                        .title(label.text())
-                        .use_alpha(false)
-                        .build();
-                    let entry = control.clone().downcast::<gtk::Entry>().unwrap();
-                    let swatch = picker.downgrade();
-                    entry.connect_changed(move |field| {
-                        if let (Some(p), Ok(color)) =
-                            (swatch.upgrade(), gtk::gdk::RGBA::parse(field.text()))
-                        {
-                            p.set_rgba(&color);
-                        }
-                    });
-                    picker.connect_color_set(move |p| {
-                        let c = p.rgba();
-                        let byte = |v: f32| (v * 255.).round() as u8;
-                        entry.set_text(&format!(
-                            "#{:02x}{:02x}{:02x}",
-                            byte(c.red()),
-                            byte(c.green()),
-                            byte(c.blue())
-                        ));
-                    });
-                    row.append(&picker);
-                    grid.attach(&row, 1, line as i32, 1, 1);
-                } else {
-                    grid.attach(control, 1, line as i32, 1, 1);
-                }
-                fields.insert(*key, field);
-            }
-            let page = Panel::new(Vertical, 10);
-            page.append(&grid);
-            let hint = match *title {
-                "Voz" => "Aceleración automática con Vulkan o CPU. «Solo traducción» espera la frase completa.",
-                "Pantalla" => "Usa all para todas las pantallas. Alt+P prueba la posición sin activar el micrófono.",
-                _ => "Usa el selector de color o escribe un valor hexadecimal. Los cambios se ven al instante.",
-            };
-            page.append(
-                &gtk::Label::builder()
-                    .label(hint)
-                    .css_classes(["hint"])
-                    .wrap(true)
-                    .xalign(0.)
-                    .build(),
-            );
-            tabs.add_titled(&page, Some(title), title);
+        let voice = page(&widget, "voice");
+        let mode = segments(
+            &voice,
+            tr("Show", "Mostrar"),
+            [
+                tr("Both languages", "Ambos idiomas"),
+                tr("Original only", "Solo original"),
+                tr("Translation only", "Solo traducción"),
+            ],
+            false,
+        );
+        let sources = columns(&voice);
+        let mic = editable(&sources, tr("Microphone", "Micrófono"));
+        let model = choice(
+            &sources,
+            tr("Translation model", "Modelo de traducción"),
+            &[
+                ("tiny", tr("Tiny · fastest", "Tiny · rápido")),
+                ("small", tr("Small · balanced", "Small · equilibrado")),
+                ("base", tr("Base · largest", "Base · mayor capacidad")),
+            ],
+        );
+        let live = columns(&voice);
+        let row = Panel::new(Horizontal, 10);
+        let partials = gtk::Switch::builder().valign(gtk::Align::Center).build();
+        let title = tr("Show words as I speak", "Avances en vivo");
+        let partial_state = gtk::Label::new(None);
+        partials.update_property(&[gtk::accessible::Property::Label(title)]);
+        row.append(&partials);
+        row.append(&partial_state);
+        row.set_height_request(36);
+        field(&live, title, &row);
+        let partial_ms = stepper(
+            &live,
+            tr("Update interval (ms)", "Intervalo (ms)"),
+            200,
+            5000,
+            100,
+        );
+        let partial_hint = hint(&voice, "");
+
+        let screen = page(&widget, "screen");
+        let placement = segments(
+            &screen,
+            tr("Caption position", "Posición del texto"),
+            [
+                tr("Top", "Arriba"),
+                tr("Center", "Centro"),
+                tr("Bottom", "Abajo"),
+            ],
+            true,
+        );
+        let display = columns(&screen);
+        let monitor = editable(&display, tr("Display", "Monitor"));
+        let backend = choice(
+            &display,
+            tr("Window system", "Sistema gráfico"),
+            &[
+                ("auto", tr("Automatic", "Automático")),
+                ("x11", "X11"),
+                ("wayland", "Wayland"),
+                ("gnome", "GNOME Shell"),
+            ],
+        );
+        let layout = columns(&screen);
+        let margin = stepper(&layout, tr("Margin (px)", "Margen (px)"), 0, 4096, 4);
+        let max_width = stepper(
+            &layout,
+            tr("Max width (px)", "Ancho máximo (px)"),
+            32,
+            8192,
+            32,
+        );
+        let ttl_ms = stepper(
+            &layout,
+            tr("Duration (ms)", "Duración (ms)"),
+            300,
+            60000,
+            100,
+        );
+        hint(
+            &screen,
+            tr(
+                "Alt+P tests the position. Allow enough time for translation before captions expire.",
+                "Alt+P prueba la posición. Deja tiempo para traducir antes de que caduque el texto.",
+            ),
+        );
+
+        let text = page(&widget, "text");
+        let typeface = columns(&text);
+        let family = editable(&typeface, tr("Font", "Tipografía"));
+        entry(&family).set_placeholder_text(Some(tr("System font", "Del sistema")));
+        let mut fonts = widget.pango_context().list_families();
+        fonts.sort_by_cached_key(|f| f.name().to_lowercase());
+        for font in fonts {
+            family.append_text(&font.name());
         }
-        let edited = Rc::new(Cell::new(None));
-        for field in fields.values() {
-            let pending = edited.clone();
-            let notify = move || pending.set(Some(Instant::now()));
-            match field {
-                Field::Input(e) => {
-                    e.connect_changed(move |_| notify());
-                }
-                Field::Toggle(b) => {
-                    b.connect_active_notify(move |_| notify());
-                }
-                Field::Choice(c, _) => {
-                    c.connect_changed(move |_| notify());
-                }
-            }
-        }
-        Self {
-            fields,
+        let font_size = stepper(&typeface, tr("Size (px)", "Tamaño (px)"), 6, 160, 1);
+        font_size.set_digits(1);
+        let colors = columns(&text);
+        let foreground = color(&colors, tr("Original color", "Color original"));
+        let translation_color = color(&colors, tr("Translation color", "Color de traducción"));
+        let style = columns(&text);
+        let outline_width = stepper(&style, tr("Outline (px)", "Contorno (px)"), 0, 8, 1);
+        let max_lines = stepper(&style, tr("Max lines", "Máximo de líneas"), 1, 16, 1);
+        hint(
+            &text,
+            tr(
+                "Choose a swatch or enter a hex color such as #91E7FF.",
+                "Pulsa una muestra o escribe un color hexadecimal como #91E7FF.",
+            ),
+        );
+
+        let models = directory(&page(&widget, "models"));
+        let form = Self {
             widget,
-            edited,
-        }
+            edited: Rc::new(Cell::new(None)),
+            mode,
+            mic,
+            model,
+            partials,
+            partial_ms,
+            partial_hint,
+            partial_state,
+            backend,
+            monitor,
+            placement,
+            margin,
+            max_width,
+            ttl_ms,
+            family,
+            font_size,
+            foreground,
+            translation_color,
+            outline_width,
+            max_lines,
+            models,
+        };
+        form.choices("mic", &[]);
+        form.choices("monitor", &[]);
+        form.watch();
+        form
     }
+
+    fn watch(&self) {
+        for button in self.mode.iter().chain(&self.placement) {
+            let edits = self.edited.clone();
+            button.connect_toggled(move |_| edits.set(Some(Instant::now())));
+        }
+        for combo in [
+            &self.mic,
+            &self.model,
+            &self.backend,
+            &self.monitor,
+            &self.family,
+        ] {
+            let edits = self.edited.clone();
+            combo.connect_changed(move |_| edits.set(Some(Instant::now())));
+        }
+        for input in [&self.foreground, &self.translation_color, &self.models] {
+            let edits = self.edited.clone();
+            input.connect_changed(move |_| edits.set(Some(Instant::now())));
+        }
+        for spin in self.numbers() {
+            let edits = self.edited.clone();
+            spin.connect_changed(move |_| edits.set(Some(Instant::now())));
+        }
+        let edits = self.edited.clone();
+        self.partials
+            .connect_active_notify(move |_| edits.set(Some(Instant::now())));
+    }
+
+    fn numbers(&self) -> [&gtk::SpinButton; 7] {
+        [
+            &self.partial_ms,
+            &self.margin,
+            &self.max_width,
+            &self.ttl_ms,
+            &self.font_size,
+            &self.outline_width,
+            &self.max_lines,
+        ]
+    }
+
     pub fn pending(&self) -> bool {
         if self
             .edited
             .get()
             .is_some_and(|t| t.elapsed() >= Duration::from_millis(240))
         {
-            self.edited.set(None);
+            self.reset();
             true
         } else {
             false
         }
     }
+
     pub fn reset(&self) {
         self.edited.set(None);
     }
+
     pub fn partial_controls(&self, cfg: &Config) {
-        if let Some(Field::Choice(model, _)) = self.fields.get("model") {
-            model.set_sensitive(cfg.mode != "original");
-        }
+        self.model.set_sensitive(cfg.mode != "original");
         let show = cfg.mode != "translation";
-        if let Some(Field::Toggle(toggle)) = self.fields.get("partials") {
-            toggle.set_sensitive(show);
-            toggle
-                .set_tooltip_text((!show).then_some("Solo traducción espera a la frase completa"));
-        }
-        if let Some(Field::Input(input)) = self.fields.get("partial_ms") {
-            input.set_sensitive(show && cfg.partials);
-        }
+        self.partials.set_sensitive(show);
+        self.partial_ms.set_sensitive(show && cfg.partials);
+        self.partial_state.set_text(if !show {
+            tr("Unavailable", "No disponibles")
+        } else if cfg.partials {
+            tr("On", "Activados")
+        } else {
+            tr("Off", "Desactivados")
+        });
+        self.partial_hint.set_text(if !show {
+            tr(
+                "Translation only waits for the full sentence.",
+                "«Solo traducción» espera a que termine la frase.",
+            )
+        } else if cfg.partials {
+            tr(
+                "Shorter intervals display captions sooner and use more processing power.",
+                "Con intervalos cortos verás el texto antes y se usarán más recursos.",
+            )
+        } else {
+            tr(
+                "Captions appear when you finish speaking.",
+                "Los subtítulos aparecen al terminar la frase.",
+            )
+        });
     }
+
     pub fn choices(&self, key: &str, list: &[String]) {
-        if let Some(Field::Choice(combo, _)) = self.fields.get(key) {
-            let pending = self.edited.get();
-            let current = combo.active_text().unwrap_or_default();
-            combo.remove_all();
-            for name in list {
-                combo.append_text(name)
-            }
-            if let Some(entry) = combo.child().and_then(|w| w.downcast::<gtk::Entry>().ok()) {
-                entry.set_text(&current);
-            }
-            self.edited.set(pending);
+        let (combo, default, label) = match key {
+            "mic" => (&self.mic, "default", tr("System default", "Del sistema")),
+            "monitor" => (
+                &self.monitor,
+                "all",
+                tr("All displays", "Todos los monitores"),
+            ),
+            _ => return,
+        };
+        let pending = self.edited.get();
+        let current = value(combo);
+        combo.remove_all();
+        combo.append(Some(default), label);
+        for name in list.iter().filter(|name| *name != default) {
+            combo.append(Some(name), name);
         }
+        set_editable(combo, &current);
+        self.edited.set(pending);
     }
+
     pub fn load(&self, c: &Config) {
-        let table = toml::Table::try_from(c).unwrap();
-        for (key, field) in &self.fields {
-            let value = &table[*key];
-            let text = value
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| value.to_string());
-            match field {
-                Field::Toggle(b) => b.set_active(c.partials),
-                Field::Input(e) => e.set_text(&text),
-                Field::Choice(combo, options) => {
-                    if options.is_empty() {
-                        if let Some(e) = combo.child().and_then(|w| w.downcast::<gtk::Entry>().ok())
-                        {
-                            e.set_text(&text);
-                        }
-                    } else {
-                        combo.set_active_id(Some(&text));
-                    }
-                }
-            }
+        for (button, mode) in self.mode.iter().zip(MODES) {
+            button.set_active(c.mode == mode);
         }
+        for (button, pos) in self.placement.iter().zip(POSITIONS) {
+            button.set_active(c.placement == pos);
+        }
+        set_editable(&self.mic, &c.mic);
+        self.model.set_active_id(Some(&c.model));
+        self.partials.set_active(c.partials);
+        self.partial_ms.set_value(c.partial_ms as f64);
+        self.backend.set_active_id(Some(&c.backend));
+        set_editable(&self.monitor, &c.monitor);
+        self.margin.set_value(c.margin.into());
+        self.max_width.set_value(c.max_width.into());
+        self.ttl_ms.set_value(c.ttl_ms as f64);
+        entry(&self.family).set_text(&c.family);
+        self.font_size.set_value(c.font_size.into());
+        self.foreground.set_text(&c.foreground);
+        self.translation_color.set_text(&c.translation_color);
+        self.outline_width.set_value(c.outline_width.into());
+        self.max_lines.set_value(c.max_lines.into());
+        self.models.set_text(&c.models.to_string_lossy());
         self.partial_controls(c);
         self.reset();
     }
-    pub fn read(&self) -> Result<Config> {
-        let mut table = toml::Table::try_from(Config::default())?;
-        for (key, field) in &self.fields {
-            let value = match field {
-                Field::Toggle(b) => toml::Value::Boolean(b.is_active()),
-                Field::Choice(c, opts) => toml::Value::String(
-                    if opts.is_empty() {
-                        c.active_text()
-                    } else {
-                        c.active_id()
-                    }
-                    .unwrap_or_default()
-                    .to_string(),
-                ),
-                Field::Input(e) => {
-                    let text = e.text();
-                    match &table[*key] {
-                        toml::Value::Integer(_) => toml::Value::Integer(text.parse()?),
-                        toml::Value::Float(_) => toml::Value::Float(text.parse()?),
-                        _ => toml::Value::String(text.to_string()),
-                    }
-                }
-            };
-            table.insert(key.to_string(), value);
+
+    pub fn read(&self, base: &Config) -> Result<Config> {
+        let mut models = PathBuf::from(self.models.text().as_str());
+        if let Ok(rest) = models.strip_prefix("~") {
+            models = PathBuf::from(std::env::var_os("HOME").context("HOME")?).join(rest);
         }
-        Config::parse(&toml::to_string(&table)?)
+        let cfg = Config {
+            mode: selected(&self.mode, MODES).to_owned(),
+            mic: value(&self.mic),
+            model: value(&self.model),
+            partials: self.partials.is_active(),
+            partial_ms: number(&self.partial_ms)? as u64,
+            backend: value(&self.backend),
+            monitor: value(&self.monitor),
+            placement: selected(&self.placement, POSITIONS),
+            margin: number(&self.margin)? as u32,
+            max_width: number(&self.max_width)? as u32,
+            ttl_ms: number(&self.ttl_ms)? as u64,
+            family: value(&self.family),
+            font_size: number(&self.font_size)? as f32,
+            foreground: self.foreground.text().to_string(),
+            translation_color: self.translation_color.text().to_string(),
+            outline_width: number(&self.outline_width)? as u32,
+            max_lines: number(&self.max_lines)? as u32,
+            models,
+            ..base.clone()
+        };
+        cfg.validate()?;
+        Ok(cfg)
+    }
+}
+
+fn selected<T: Copy>(buttons: &[gtk::ToggleButton; 3], options: [T; 3]) -> T {
+    options[buttons
+        .iter()
+        .position(|button| button.is_active())
+        .unwrap_or_default()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::Language;
+
+    #[test]
+    #[ignore = "requires a private GTK display"]
+    fn localized_form_roundtrip() -> Result<()> {
+        gtk::init()?;
+        for language in [Language::English, Language::Spanish] {
+            language.activate();
+            let cfg = Config {
+                language,
+                font_size: 30.125,
+                ..Config::default()
+            };
+            let form = Form::build();
+            form.load(&cfg);
+            for name in ["voice", "screen", "text", "models"] {
+                assert!(form.widget.child_by_name(name).is_some());
+            }
+            assert_eq!(entry(&form.mic).text(), tr("System default", "Del sistema"));
+            assert_eq!(
+                entry(&form.monitor).text(),
+                tr("All displays", "Todos los monitores")
+            );
+            assert_eq!(form.read(&cfg)?, cfg);
+            entry(&form.mic).set_text("virtual.monitor");
+            form.choices("mic", &["default".into(), "other".into()]);
+            form.placement[0].set_active(true);
+            form.mode[2].set_active(true);
+            form.partial_ms.set_text("2400");
+            let changed = form.read(&cfg)?;
+            assert_eq!(changed.language, language);
+            assert_eq!(changed.mic, "virtual.monitor");
+            assert_eq!(changed.placement, Placement::TopCenter);
+            assert_eq!(changed.mode, "translation");
+            assert_eq!(changed.partial_ms, 2400);
+            form.partial_controls(&changed);
+            assert!(!form.partials.is_sensitive());
+            assert!(!form.partial_ms.is_sensitive());
+            assert!(changed.partials);
+            form.load(&cfg);
+            assert_eq!(form.read(&cfg)?, cfg);
+        }
+        Ok(())
     }
 }

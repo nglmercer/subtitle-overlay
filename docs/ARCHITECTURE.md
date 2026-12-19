@@ -11,8 +11,10 @@ flowchart LR
     Backend --> WL[Wayland]
     Backend --> GN[GNOME integration]
     Audio[PulseAudio or WAV] --> VAD[Silero VAD ONNX]
-    VAD --> ASR[Fluid Speech Pro ONNX]
+    VAD --> ASR[Fluid Speech · Vulkan or ONNX CPU]
     ASR --> Route[Language routing]
+    Route --> Dictionary[Short ES/EN phrases]
+    Dictionary --> CAP
     Route --> MT[Marian ONNX worker]
     Route --> CAP
     MT --> CAP
@@ -46,3 +48,9 @@ Use monotonic time for display expiry. Never compare audio device elapsed second
 Bound image allocations, queue length, active captions, text size and glyph caches. Use checked arithmetic for dimensions and strides. Avoid holding a native buffer while another component writes it. Handle repeated configure and disconnect during teardown. The library provides no input listeners for user events. Only display lifecycle and presentation events are consumed.
 
 The Rust client uses separate audio, recognition and translation threads. They communicate through bounded queues. GTK stays on the main thread. Each capture generation owns an event receiver, so replacing a session disconnects stale responses. Model downloads run only on explicit preparation. The tray uses StatusNotifierItem over D-Bus.
+
+## Desktop state and localization
+
+The GTK controller in `desktop.rs` owns the active capture, overlay and profile. The sidebar and live sample are in `desktop/panel.rs`, with the setup guide in `desktop/guide.rs`. The form and its field helpers keep stable configuration values behind localized labels. `desktop/profile.rs` tracks the last accepted file so a save can detect a conflicting edit.
+
+`i18n.rs` selects English or Spanish once for the process and updates the selection on a language change. The controller reads pending form edits before rebuilding the GTK view, restores the active page and device choices, then refreshes the tray. A language-only change leaves audio and inference workers running. Engine state uses typed events. Caption language routing works on the transcript independently of the interface preference.

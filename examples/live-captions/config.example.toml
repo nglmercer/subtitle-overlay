@@ -1,5 +1,7 @@
 # Copy selected keys to ~/.config/subtitle-overlay/config.toml.
 # models = "~/.local/share/subtitle-overlay/models"
+# Interface language only. Speech detection stays automatic.
+language = "system" # "system", "en" or "es"
 mic = "default"
 mode = "bilingual"
 model = "tiny"

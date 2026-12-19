@@ -1,4 +1,4 @@
-use crate::{config::Config, translate};
+use crate::{config::Config, engine::SpeechStatus, i18n::tr, translate};
 use anyhow::{ensure, Result};
 use libpulse_binding::{
     sample::{Format, Spec},
@@ -94,10 +94,10 @@ fn microphone(cfg: &Config) -> Result<Simple> {
     };
     Simple::new(
         None,
-        "Subtítulos en vivo",
+        tr("Live Captions", "Subtítulos en vivo"),
         Direction::Record,
         (cfg.mic != "default").then_some(&cfg.mic),
-        "Voz",
+        tr("Speech", "Voz"),
         &spec,
         None,
         Some(&libpulse_binding::def::BufferAttr {
@@ -108,7 +108,12 @@ fn microphone(cfg: &Config) -> Result<Simple> {
             minreq: u32::MAX,
         }),
     )
-    .map_err(|e| anyhow::anyhow!("Micrófono no disponible: {e}"))
+    .map_err(|e| {
+        anyhow::anyhow!(
+            "{} · {e}",
+            tr("Microphone unavailable", "Micrófono no disponible")
+        )
+    })
 }
 pub fn capture(
     env: &Environment,
@@ -117,7 +122,7 @@ pub fn capture(
     interval: &std::sync::atomic::AtomicU64,
     running: impl Fn() -> bool,
     mut emit: impl FnMut(Segment) -> bool,
-    mut state: impl FnMut(&str),
+    mut state: impl FnMut(SpeechStatus),
 ) -> Result<()> {
     let mut vad = Vad {
         session: translate::session(env, &cfg.models.join("onnx/fluid/silero_vad.onnx"))?,
@@ -142,7 +147,10 @@ pub fn capture(
                 && fmt.sample_rate == 16000
                 && fmt.bits_per_sample == 16
                 && fmt.sample_format == hound::SampleFormat::Int,
-            "Se necesita WAV PCM mono de 16 kHz y 16 bits"
+            tr(
+                "Use a mono 16 kHz, 16-bit PCM WAV file",
+                "Se necesita WAV PCM mono de 16 kHz y 16 bits"
+            )
         );
         let mut stream = reader.samples::<i16>();
         while running() {
@@ -170,11 +178,15 @@ pub fn capture(
         while running() {
             let result = (|| -> Result<()> {
                 let mic = microphone(cfg)?;
-                state("Escuchando");
+                state(SpeechStatus::Listening);
                 let mut raw = [0u8; FRAME * 2];
                 while running() {
-                    mic.read(&mut raw)
-                        .map_err(|e| anyhow::anyhow!("Captura interrumpida: {e}"))?;
+                    mic.read(&mut raw).map_err(|e| {
+                        anyhow::anyhow!(
+                            "{} · {e}",
+                            tr("Capture interrupted", "Captura interrumpida")
+                        )
+                    })?;
                     if !running() {
                         return Ok(());
                     }
@@ -195,7 +207,7 @@ pub fn capture(
             if failures >= 3 {
                 return result;
             }
-            state("Reconectando micrófono");
+            state(SpeechStatus::Reconnecting);
             for _ in 0..10 {
                 if !running() {
                     return Ok(());
@@ -218,7 +230,7 @@ pub fn sources() -> Vec<String> {
     let Some(mut mainloop) = Mainloop::new() else {
         return defaults;
     };
-    let Some(mut ctx) = Context::new(&mainloop, "Subtítulos en vivo") else {
+    let Some(mut ctx) = Context::new(&mainloop, tr("Live Captions", "Subtítulos en vivo")) else {
         return defaults;
     };
     if ctx.connect(None, FlagSet::NOAUTOSPAWN, None).is_err() {

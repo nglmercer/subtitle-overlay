@@ -1,4 +1,7 @@
-use crate::graph::{self, Config};
+use crate::{
+    graph::{self, Config},
+    i18n::tr,
+};
 use anyhow::{ensure, Context, Result};
 use ort::{
     environment::Environment,
@@ -12,9 +15,12 @@ pub fn runtime() -> Result<Environment> {
     // ort allows one environment per process, even after the last session ends.
     // Keep a strong handle between captures and allow retry after a load error.
     static ENV: std::sync::Mutex<Option<Environment>> = std::sync::Mutex::new(None);
-    let mut shared = ENV
-        .lock()
-        .map_err(|_| anyhow::anyhow!("Fallo al inicializar ONNX Runtime"))?;
+    let mut shared = ENV.lock().map_err(|_| {
+        anyhow::anyhow!(tr(
+            "Could not initialize ONNX Runtime",
+            "Fallo al inicializar ONNX Runtime"
+        ))
+    })?;
     if let Some(env) = shared.as_ref() {
         return Ok(env.clone());
     }
@@ -31,8 +37,10 @@ pub fn runtime() -> Result<Environment> {
     let env = ort::init_from(&path)
         .with_context(|| {
             format!(
-                "No se pudo abrir {}. Configura ORT_DYLIB_PATH.",
-                path.display()
+                "{} {}. {}",
+                tr("Could not open", "No se pudo abrir"),
+                path.display(),
+                tr("Set ORT_DYLIB_PATH.", "Configura ORT_DYLIB_PATH.")
             )
         })?
         .build()?;
@@ -64,15 +72,19 @@ impl Translator {
         let cfg: Config = serde_json::from_slice(&fs::read(dir.join("config.json"))?)?;
         ensure!(
             matches!(cfg.d_model, 512 | 1024) && (1..100000).contains(&cfg.vocab_size),
-            "invalid dimensions"
+            tr(
+                "Invalid model dimensions",
+                "Dimensiones del modelo no válidas"
+            )
         );
         let vocab: HashMap<String, i64> =
             serde_json::from_slice(&fs::read(dir.join("vocab.json"))?)?;
         let mut pieces = vec![String::new(); cfg.vocab_size as usize];
         for (s, id) in &vocab {
-            *pieces
-                .get_mut(*id as usize)
-                .context("vocabulary out of range")? = s.to_owned();
+            *pieces.get_mut(*id as usize).context(tr(
+                "Vocabulary index out of range",
+                "Índice de vocabulario fuera de rango",
+            ))? = s.to_owned();
         }
         let prefix = (model == "base").then(|| {
             vocab
@@ -222,7 +234,10 @@ impl Translator {
             let (best, _, _) = beams
                 .into_iter()
                 .find(|b| b.0.last() == Some(&eos))
-                .context("translation length limit")?;
+                .context(tr(
+                    "Translation length limit reached",
+                    "Límite de longitud de traducción alcanzado",
+                ))?;
             let decoded = best[1..best.len() - 1]
                 .iter()
                 .map(|&i| self.pieces[i as usize].as_str())

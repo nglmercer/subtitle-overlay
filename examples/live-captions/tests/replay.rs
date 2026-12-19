@@ -3,6 +3,62 @@ use serde_json::{json, Value};
 use std::process::Command;
 
 #[test]
+fn desktop_entry_includes_both_languages() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let install = Command::new(env!("CARGO_BIN_EXE_live-captions"))
+        .env("XDG_DATA_HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path())
+        .arg("install")
+        .output()?;
+    assert!(install.status.success());
+    let file = home
+        .path()
+        .join("applications/io.github.nglmercer.SubtitleOverlay.desktop");
+    let entry = std::fs::read_to_string(file)?;
+    assert!(entry.lines().any(|line| line == "Name=Live Captions"));
+    assert!(entry
+        .lines()
+        .any(|line| line == "Name[es]=Subtítulos en vivo"));
+    assert!(entry.contains("Comment=") && entry.contains("Comment[es]="));
+    Ok(())
+}
+
+#[test]
+fn profile_language_overrides_locale_in_help_and_errors() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let profile = home.path().join("profile.toml");
+    for (language, locale, title, error) in [
+        ("es", "en_US", "Subtítulos en vivo", "Falta el archivo"),
+        ("en", "es_PE", "Live Captions", "Missing file"),
+        ("system", "es_ES", "Subtítulos en vivo", "Falta el archivo"),
+        ("system", "en_US", "Live Captions", "Missing file"),
+    ] {
+        std::fs::write(&profile, format!("language = \"{language}\""))?;
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_live-captions"));
+        cmd.env("LANGUAGE", locale).arg("--config").arg(&profile);
+        let help = cmd.arg("--help").output()?;
+        assert!(help.status.success());
+        let usage = String::from_utf8(help.stdout)?;
+        assert!(
+            usage.contains(title) && usage.contains("--no-overlay"),
+            "{usage}"
+        );
+        let verify = Command::new(env!("CARGO_BIN_EXE_live-captions"))
+            .env("LANGUAGE", locale)
+            .arg("--config")
+            .arg(&profile)
+            .arg("verify")
+            .arg("--models")
+            .arg(home.path())
+            .output()?;
+        assert!(!verify.status.success());
+        let message = String::from_utf8(verify.stderr)?;
+        assert!(message.contains(error), "{message}");
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires prepared Fluid and Tiny models, ONNX Runtime and an ES/EN/FR replay WAV"]
 fn replay() -> Result<()> {
     verify("cpu", false)
@@ -32,6 +88,7 @@ fn verify(device: &str, missing: bool) -> Result<()> {
         command.args(["--speech-device", "cpu"]);
     }
     let output = command
+        .env("LANGUAGE", if device == "cpu" { "es" } else { "en" })
         .env("XDG_CONFIG_HOME", home.path())
         .args(["--metrics", "--no-overlay", "--no-partials", "--file"])
         .arg(audio)
@@ -43,13 +100,15 @@ fn verify(device: &str, missing: bool) -> Result<()> {
     );
 
     let report = String::from_utf8_lossy(&output.stderr);
-    let expected = if device == "vulkan" && !missing {
-        "Fluid Vulkan listo"
+    let expected = if missing {
+        "Fluid CPU ready"
+    } else if device == "vulkan" {
+        "Fluid Vulkan ready"
     } else {
         "Fluid CPU listo"
     };
     assert!(report.contains(expected), "{report}");
-    assert_eq!(report.contains("Vulkan falló"), missing);
+    assert_eq!(report.contains("switching to CPU"), missing);
     let mut finals = Vec::new();
     let mut translated = Vec::new();
     let mut ready = [false; 2];
