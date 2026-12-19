@@ -1,51 +1,99 @@
 # Subtítulos en vivo para Linux
 
-La aplicación de escritorio está escrita en Rust. GTK4 crea la ventana de ajustes y ksni publica el icono de bandeja. La biblioteca de subtítulos mantiene su propia conexión gráfica y deja pasar los eventos a las aplicaciones de fondo.
+[Descargar](https://github.com/nglmercer/subtitle-overlay/releases/latest) · [Instalación detallada](INSTALL.md) · [Compatibilidad](BACKENDS.md#compatibility-matrix) · [Ejemplo de configuración](../examples/live-captions/config.example.toml)
 
-![Panel de control](desktop.png)
+La aplicación reconoce voz en el equipo. Si detecta español, traduce al inglés. Si detecta inglés, traduce al español. Para los demás idiomas conserva la transcripción. La capa de texto deja pasar los clics y mantiene el foco en la aplicación que estás usando.
+
+![La frase inglesa Can you hear me aparece como ¿Me escuchas? en Solo traducción](desktop.png)
+
+## Instalar y probar sin micrófono
+
+Descarga el archivo `subtitle-overlay-x86_64-unknown-linux-gnu.tar.gz` y `SHA256SUMS` en la misma carpeta. El paquete para Linux x86-64 requiere glibc 2.43 o posterior. Si tu equipo usa otra versión, consulta [cómo compilar desde el código](INSTALL.md#build-from-source).
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+mkdir -p "$HOME/.local/opt/subtitle-overlay-0.1.0"
+tar -xzf subtitle-overlay-x86_64-unknown-linux-gnu.tar.gz \
+  -C "$HOME/.local/opt/subtitle-overlay-0.1.0" --strip-components=1
+cd "$HOME/.local/opt/subtitle-overlay-0.1.0"
+./bin/timed "Subtítulos de prueba"
+```
+
+Si ves el texto durante tres segundos, el renderizador funciona. En X11 debes activar la composición. Wayland necesita Layer Shell o la [extensión de GNOME Shell 51](../integrations/gnome-shell/README.md).
+
+La aplicación gráfica necesita GTK4, libpulse y [ONNX Runtime](MODELS.md#runtime-and-storage). Para capturar audio usa PulseAudio o la compatibilidad con PulseAudio de PipeWire. Desde la carpeta que acabas de abrir, crea el acceso del menú e inicia la aplicación.
+
+```sh
+./bin/live-captions install
+./bin/live-captions gui
+```
+
+El acceso apunta a la ubicación actual del ejecutable. Si lo mueves, vuelve a ejecutar `install`.
 
 ## Primera sesión
 
-1. Compila e instala [el acceso al menú](../README.md#desktop-application). El acceso abre el binario desde su ubicación actual. Vuelve a ejecutar `install` si lo mueves.
-2. Abre **Subtítulos en vivo** o **Live Captions**. Si falta el perfil o algún modelo, verás la guía. Elige **ES** abajo a la izquierda para usar español.
-3. Pulsa **Elegir entrada**. En **Voz**, selecciona el micrófono, qué mostrar y el modelo de traducción. Tiny es el más rápido. También puedes elegir Small o Base. Para cambiar la carpeta, entra en **Modelos → Examinar…**.
-4. Vuelve a **Guía** con **F1** y pulsa **Preparar y guardar**. La guía estima la descarga pendiente antes de verificar los archivos. La aplicación comprueba ONNX Runtime, verifica los archivos y descarga los que faltan o están dañados. Solo guarda el perfil si la preparación termina correctamente. El micrófono sigue apagado. Para omitir el asistente, pulsa **Ir al panel**.
-5. En **Pantalla**, selecciona el monitor, la posición y la duración. En X11 activa la composición. En Wayland necesitas Layer Shell o la extensión de GNOME Shell 51. En **Estilo de texto**, ajusta la tipografía, los colores y el contorno. **Probar en pantalla** o **Alt+P** muestra los subtítulos reales sin usar el micrófono.
-6. Pulsa **Guardar cambios** o **Ctrl+S**. Cuando quieras capturar audio, pulsa **Iniciar micrófono**. El panel superior muestra la última frase. Los indicadores de voz y traducción muestran el progreso de las descargas, la actividad y el tiempo de la última inferencia en milisegundos.
-7. **Detener micrófono** libera la fuente. **Ctrl+Q** cierra la aplicación. Si hay una bandeja compatible, cerrar la ventana la oculta y la captura sigue activa hasta detenerla o salir. Si el panel deja de responder, vuelve a abrir la aplicación desde el menú.
+![Configuración inicial con el micrófono apagado y la descarga estimada para Tiny](setup.png)
 
-![Guía de configuración](setup.png)
+1. Elige **ES** en la barra lateral. Pulsa **Elegir entrada** para seleccionar el micrófono, el modo y el traductor. Empieza con **Tiny**. Para cambiar la carpeta, abre **Modelos → Examinar…**.
+2. Vuelve a **Guía** con **F1**. **Preparar y guardar** comprueba ONNX Runtime, verifica los archivos y descarga los que falten o estén dañados. Con Tiny, una instalación nueva descarga unos 1,36 GB. Solo guarda el perfil si termina bien. El micrófono sigue apagado.
+3. En **Pantalla**, elige monitor, posición y duración. En **Estilo de texto**, ajusta tipografía, colores, contorno y líneas. Pulsa **Alt+P** para probar el resultado encima de tus aplicaciones.
+4. Pulsa **Ctrl+S** y después **Iniciar micrófono**. Deja una pausa entre frases. Los indicadores de voz y traducción muestran por separado el motor, el progreso o el tiempo empleado.
+5. **Detener micrófono** libera la fuente de audio. Con una bandeja compatible, cerrar la ventana la oculta y la captura puede seguir activa. **Ctrl+Q** cierra la aplicación por completo.
 
-Si cambias de traductor, usa **Modelos → Preparar modelos** con el micrófono apagado. Puedes reutilizar los modelos verificados sin conexión. **Solo original** únicamente necesita los archivos de voz.
+| Pantalla y posición | Estilo de texto |
+| --- | --- |
+| [![Elegir el monitor y la duración](display.png)](display.png) | [![Elegir fuente, colores y contorno](style.png)](style.png) |
 
-El icono usa StatusNotifierItem sobre D-Bus en X11 y Wayland. Sin un panel compatible se mantienen los controles en la ventana. Con la ventana activa, pulsa **Ctrl+1** para Voz, **Ctrl+2** para Pantalla, **Ctrl+3** para Estilo de texto y **Ctrl+4** para Modelos.
+## Elegir qué aparece en pantalla
 
-## Idioma de la interfaz
+| Modo | Qué verás |
+| --- | --- |
+| **Ambos idiomas** | La transcripción y, cuando esté lista, la traducción en otro color |
+| **Solo original** | La transcripción sin cargar los modelos de traducción |
+| **Solo traducción** | La traducción de cada frase completa. Si el idioma es incierto, es otro idioma o el traductor falla, puede mostrarse el original |
 
-Elige **Auto**, **EN** o **ES** en la barra lateral. La ventana y la bandeja cambian de idioma sin reiniciar la captura. La detección del idioma hablado sigue siendo automática. Si un ajuste es inválido, corrígelo antes de cambiar el idioma para conservar el borrador.
-
-**Guardar cambios** o **Ctrl+S** conserva el idioma en el perfil como `language = "system"`, `"en"` o `"es"`. Los perfiles antiguos usan **Auto**. Se toma la primera variable con contenido entre `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` y `LANG`. Si la lista incluye varios idiomas, se usa el primer español o inglés de la lista. En los demás casos se usa inglés. Los diálogos del sistema y los errores de bibliotecas externas pueden seguir en otro idioma.
-
-## Aceleración de voz
-
-Al pulsar **Iniciar micrófono** se abre la entrada de audio mientras se preparan el reconocimiento y los dos sentidos de la traducción. La cola admite dos segmentos de voz mientras cargan los modelos. La primera traducción puede tardar unos segundos. La aplicación intenta usar [Fluid GGUF y parakeet.cpp](MODELS.md#optional-vulkan-speech) con Vulkan. Si faltan o falla la GPU, usa CPU. Mantén preparados los modelos ONNX para el respaldo. El indicador **Voz** muestra el motor activo. La aceleración solo afecta a la voz.
-
-La aplicación inicia un proceso local de Rust para aislar el controlador gráfico. Si falla, vuelve a procesar la misma frase con ONNX en CPU y sigue en CPU durante esa sesión. El primer cambio puede tardar unos segundos. Detén y reinicia la captura para volver a probar Vulkan. La opción antigua `speech_device` se ignora y desaparece al guardar.
-
-Al pulsar **Detener micrófono**, la aplicación cierra la captura y conserva los motores en memoria durante 20 segundos para acelerar el reinicio. La siguiente sesión empieza sin subtítulos pendientes y con un detector de voz nuevo. Si cambias de modelo o carpeta, se vuelven a cargar los motores afectados. Al cerrar con **Ctrl+Q** se liberan los recursos.
+**Solo traducción** espera a que termines la frase y desactiva los avances. Al cambiar de modo recuperas tu preferencia anterior. Una traducción tardía no reinicia la duración del subtítulo. Si el texto desaparece demasiado pronto, aumenta **Pantalla → Duración**.
 
 ## Palabras cortas
 
-La aplicación reconoce saludos y respuestas completas, como «¡Hola!», «¿Me escuchan?», «Can you hear me?» o «I can’t hear you», mediante un diccionario local. Si hay una coincidencia, el indicador muestra **Diccionario**. Se compara la frase completa y se conservan los acentos. Por ejemplo, «Sí» y «Si» se tratan de forma distinta. «No» puede quedar sin traducir. Como «De nada» y «Por favor» también existen en portugués, solo se traducen si un avance de la misma frase ya identificó español. En **Solo traducción** los avances están desactivados y estas dos expresiones se conservan en su idioma original. Si se oye una palabra equivocada, cambia a **Ambos idiomas** para revisar qué transcribió Fluid. El diccionario actúa sobre esa transcripción.
+El diccionario compara frases completas y distingue «Sí» de «Si». Cuando reconoce «¿Me escuchan?» o «Can you hear me?», el indicador muestra **Diccionario**. «No» puede quedar sin traducir. «De nada» y «Por favor» también existen en portugués y requieren una señal previa de español en la misma frase. En **Solo traducción** no hay avances que aporten esa señal.
+
+Si una traducción cambia el sentido, usa **Ambos idiomas** para ver qué entendió Fluid. El diccionario recibe el texto que produjo el reconocimiento. En las [pruebas de voz corta](PERFORMANCE.md#short-speech-and-language-routing) se observaron errores, incluso una negación añadida por el reconocedor.
+
+## Aceleración de voz
+
+La captura empieza mientras se cargan la voz y los dos sentidos de traducción. Una cola admite dos segmentos de audio. El primer subtítulo puede tardar unos segundos. La aplicación intenta usar la [instalación local de Fluid con Vulkan](MODELS.md#optional-vulkan-speech). Si falta o falla, procesa la voz con ONNX en CPU. La traducción y la detección de actividad de voz usan CPU.
+
+Si el proceso de Vulkan falla, la aplicación vuelve a procesar esa frase en CPU. Para reintentar Vulkan, detén y reinicia la captura. La opción antigua `speech_device` se ignora y desaparece al guardar.
+
+Al detener la captura, los modelos compatibles permanecen en memoria durante 20 segundos para acelerar el reinicio. Cada sesión recibe una cola nueva, sin subtítulos pendientes. Para cambiar de tamaño de traductor, selecciona el nuevo modelo y usa **Modelos → Preparar modelos** con el micrófono apagado.
 
 ## Configuración y recarga
 
-El perfil se guarda en `$XDG_CONFIG_HOME/subtitle-overlay/config.toml`, normalmente `~/.config/subtitle-overlay/config.toml`. **Guardar cambios** valida el formulario y reemplaza el archivo de forma atómica. **Revertir** vuelve a leer el perfil guardado. La aplicación escribe todos los ajustes y descarta los comentarios del archivo. Usa `--config RUTA` para elegir otro perfil al iniciar.
+El perfil predeterminado es `~/.config/subtitle-overlay/config.toml`. Si definiste `XDG_CONFIG_HOME`, se usa esa carpeta en lugar de `~/.config`. Puedes abrir otro perfil con `live-captions gui --config RUTA`.
 
-Los cambios válidos del formulario se aplican tras 240 ms sin escribir. El panel de muestra refleja el modo, los colores y la familia tipográfica con un tamaño adaptado al panel. Pulsa **Guardar cambios** para conservarlos al salir. Hasta entonces **Revertir** recupera el último perfil guardado. Si no hay archivo, recupera los valores iniciales.
+| Acción | Resultado |
+| --- | --- |
+| Cambiar una opción válida | Se aplica después de 240 ms sin editar |
+| **Guardar cambios** | Valida los valores y reemplaza el TOML de forma atómica. Se pierden los comentarios |
+| **Revertir** | Recupera el perfil guardado o los valores iniciales si no existe |
+| Editar el archivo desde otra aplicación | Se comprueba cada 240 ms. Un cambio válido sustituye incluso los cambios locales sin guardar |
+| Guardar un TOML inválido fuera de la aplicación | Se mantiene la última configuración válida. Corrige el archivo y pulsa **Revertir** antes de guardar |
 
-La ventana comprueba el archivo cada 240 ms. Un cambio externo válido reemplaza los valores del formulario, incluidos cambios locales sin guardar. Si falla el análisis del TOML, se conserva la última configuración válida y aparece un aviso. Mientras el archivo tenga cambios que la aplicación no haya aceptado, se bloquea el guardado para evitar sobrescribirlos. Corrige el archivo y pulsa **Revertir** para volver a cargarlo. Los cambios de presentación, modo, duración, avances y traductor conservan la captura y la sesión de Fluid. Al cambiar el traductor se recargan sus dos direcciones. Una frase en curso puede quedarse con el original mientras se carga. Cambiar el micrófono o la carpeta de modelos reinicia la sesión de voz y puede interrumpir una frase. Editar el archivo con el micrófono apagado no inicia la captura.
+La presentación, el idioma de la interfaz, la duración, los avances y el modo cambian sin detener la captura. Cambiar de traductor recarga sus dos sentidos. Cambiar el micrófono o la carpeta de modelos reinicia la sesión de voz y puede interrumpir una frase. Editar el perfil con el micrófono apagado no lo activa.
 
-Consulta el [ejemplo de TOML](../examples/live-captions/config.example.toml). Los colores se escriben como `#RRGGBB`. Los tiempos están en milisegundos. `partial_ms` controla el intervalo mínimo entre avances de voz. Para reducir el trabajo de CPU desactiva **Avances en vivo**. En **Solo traducción** se omiten los avances y se espera la frase completa. El original aparece si falta la traducción o si el idioma no se traduce. La preferencia de avances se conserva al volver a otro modo. `ttl_ms` controla cuánto permanece el texto en pantalla. Las traducciones tardías no prolongan ese plazo.
+Los colores se escriben como `#RRGGBB`. `partial_ms` controla el intervalo mínimo entre avances y `ttl_ms` la duración de cada subtítulo. Reducir los avances disminuye el trabajo de CPU. Consulta el [perfil de ejemplo](../examples/live-captions/config.example.toml).
 
-La captura y las traducciones se procesan localmente. La aplicación no persiste las conversaciones. Un programa de captura de pantalla puede incluir tanto la ventana como los subtítulos.
+## Idioma y atajos
+
+**Auto**, **EN** y **ES** cambian las etiquetas y el menú de la bandeja. La detección del idioma hablado es independiente. Guarda con **Ctrl+S** para conservar `language = "system"`, `"en"` o `"es"`. En automático se consulta la primera variable con contenido entre `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` y `LANG`. Se usa el primer idioma compatible de la lista o inglés si ninguno coincide. Los diálogos del sistema pueden usar otro idioma.
+
+| Teclas con la ventana activa | Acción |
+| --- | --- |
+| **F1** | Abrir la guía |
+| **Ctrl+1** a **Ctrl+4** | Voz, Pantalla, Estilo de texto y Modelos |
+| **Alt+P** | Probar en pantalla |
+| **Ctrl+S** | Guardar |
+| **Ctrl+Q** | Salir y detener la captura |
+
+La bandeja usa StatusNotifierItem sobre D-Bus. Si tu panel no lo admite, usa los controles de la ventana. La aplicación no guarda conversaciones. Las capturas y las transmisiones de pantalla pueden incluir los subtítulos.

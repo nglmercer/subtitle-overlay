@@ -1,14 +1,31 @@
-# GNOME Shell 51
+# GNOME Shell 51 adapter
 
-Follow the [Native SDK build](../../README.md#native-sdk) to create the extension ZIP. Install and enable it in your GNOME user session.
+[Compatibility matrix](../../docs/BACKENDS.md) · [Linux installation](../../docs/INSTALL.md)
+
+Use this optional extension for GNOME Wayland when Layer Shell is unavailable. It targets GNOME Shell 51 on little-endian Linux. The X11 backend and compositors with Layer Shell work without it.
+
+## Install
+
+Download `subtitle-overlay@nglmercer.shell-extension.zip` and `SHA256SUMS` from the [release](https://github.com/nglmercer/subtitle-overlay/releases/latest). From a source checkout, the [SDK build](../../README.md#native-sdk) writes both files to `target/dist/`. Run these commands as the desktop user in the directory with the ZIP.
 
 ```sh
-gnome-extensions install target/dist/subtitle-overlay@nglmercer.shell-extension.zip
+gnome-shell --version
+sha256sum --check --ignore-missing SHA256SUMS
+gnome-extensions install subtitle-overlay@nglmercer.shell-extension.zip
 gnome-extensions enable subtitle-overlay@nglmercer
+gnome-extensions info subtitle-overlay@nglmercer
 ```
 
-GNOME may require a fresh login after the first installation. Use `backend = "gnome"` in the TOML profile with the live client. Automatic selection tries the extension when GNOME Wayland lacks Layer Shell.
+If the new extension is missing from the list, log out and back in, then repeat the enable and info commands. To replace an existing installation deliberately, use `gnome-extensions install --force` with the new ZIP.
 
-The session bus service `org.gnome.Shell.Extensions.SubtitleOverlay` accepts local pixel updates from applications under the same account. Each sender owns its own passive actors. They disappear on sender disconnect, session mode changes, output reconfiguration or extension disable. The Rust client subscribes to output changes and rebuilds the layout. The current pixel transfer targets little-endian Linux.
+## Test
 
-Disable with `gnome-extensions disable subtitle-overlay@nglmercer`.
+From the extracted SDK, run `./bin/timed "Hello from GNOME"`. In Live Captions, try **Display → Automatic** first. To select the adapter explicitly, set `backend = "gnome"` in the [profile](../../examples/live-captions/config.example.toml) and press **Alt+P**.
+
+If no text appears, confirm that you are running in the GNOME user's graphical session and that the extension is enabled. Inspect the service with `busctl --user status org.gnome.Shell.Extensions.SubtitleOverlay`.
+
+## Session behavior
+
+The service `org.gnome.Shell.Extensions.SubtitleOverlay` receives pixel updates over the user session bus. Each sender owns separate passive actors. They disappear on sender disconnect, session mode changes, output reconfiguration or extension disable. The Rust client listens for output changes and rebuilds layout.
+
+Disable with `gnome-extensions disable subtitle-overlay@nglmercer`. Remove with `gnome-extensions uninstall subtitle-overlay@nglmercer`. Switch the client back to automatic selection if you set an explicit backend.

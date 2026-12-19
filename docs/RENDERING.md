@@ -1,13 +1,39 @@
-# Text rendering specification
+# Caption layout and rendering
 
-Use cosmic-text with swash for font discovery, shaping, fallback, bidi and glyph rasterization. Validate with Arabic/Hebrew bidi, combining marks, non-Latin scripts, CJK, emoji and mixed-direction captions. Use grapheme-safe wrapping and preserve whitespace policy. Select fallback fonts if a system font is unavailable; report missing glyphs in diagnostics.
+[Library API](LIBRARY.md) · [Platform backends](BACKENDS.md) · [Visual tests](VALIDATION.md#rendering-tests)
 
-The renderer creates premultiplied alpha buffers, clears to transparent black, composites glyph coverage and optional shadow/outline and optional background using source-over. X11 byte order and visual masks must match the server; Wayland ARGB8888 layout follows wl_shm. Pixels outside text effects have zero alpha. Use grayscale antialiasing for transparent surfaces to avoid colored subpixel fringes.
+The CPU renderer uses cosmic-text and Swash for font discovery, Unicode shaping, bidirectional layout and glyph rasterization. The optional Vulkan speech worker runs independently. A renderer-only installation needs system fonts and a compatible desktop.
 
-Compute layout in logical pixels, rasterize at output scale and position relative to per-monitor safe margins. With fractional Wayland scale, use viewport destination logical dimensions and rasterize at recommended buffer dimensions; keep buffer scale 1 for the viewport path. Test negative X11 monitor coordinates and different DPI settings. Keep output-specific cached layout and pixel bounds.
+## Style reference
 
-A caption update invalidates old and new bounds; shrink and clear must remove previous pixels. Prefer small caption-bounds surfaces where positioning protocols permit; never allocate an entire multi-monitor desktop buffer. Reuse a bounded pool of buffers and cache glyph masks keyed by font, size, scale and subpixel position. Wayland retains a buffer until release; never overwrite a busy buffer. Coalesce partial frames if all buffers are busy. Idle event processing has no periodic rendering timer.
+| `CaptionStyle` field | Default | Accepted values |
+| --- | --- | --- |
+| `family` | System sans serif | Up to 256 UTF-8 bytes |
+| `font_size` / `min_font_size` | 32 / 14 | 6–160 logical pixels |
+| `weight` | 600 | 1–1000 |
+| `line_spacing` | 1.3 | 1–3 times the font size |
+| `max_width` / `margin` | 1200 / 48 | 32–8192 / 0–4096 logical pixels |
+| `max_lines` | 4 | 1–16 |
+| `alignment` | Center | Left, center or right |
+| `overflow` | Wrap | Wrap or shrink |
+| `outline_width` / `shadow_offset` | 2 / 2 | 0–8 / 0–16 logical pixels |
 
-The renderer retains a cache for the current visible snapshot keyed by output and caption ID. It checks caption identity, geometry, scale, effective style and stack offset before reusing the raster. Hide, clear, expiration and display loss release obsolete cache entries. Wayland tracks active shared-memory slots until release, including slots for destroyed surfaces. Two active slots per caption and output or a 128 MiB limit on outstanding slots trigger coalescing. A buffer release wakes deferred work. Unchanged layers skip redundant commits.
+The library accepts straight-alpha `0xAARRGGBB` colors. Defaults are white text, an opaque `0xff101010` outline, a transparent background and a transparent shadow. The desktop form accepts `#RRGGBB`. Its translation color defaults to `#91e7ff`.
 
-Initial implementation is CPU-only. GPU acceleration is an optional future renderer after profiling demonstrates a need. Collect layout/raster/submit latency, cache usage, allocation and resident memory; compare against end-to-end presentation measurements.
+## Layout and glyphs
+
+- A caption can override the session style. Its placement anchors the block at the top, middle or bottom. Alignment positions text **within** that block.
+- Width is limited by the output width minus both margins. The rasterizer scales logical sizes to the output. A blank caption or a space too small for layout can produce no frame.
+- `Wrap` caps visible lines. `Shrink` reduces the font toward the minimum before applying the line limit. The desktop app uses `Shrink`. For long speech, split captions at phrase boundaries.
+- Color spans use UTF-8 **byte** offsets. For `¡Hola!`, the substring `Hola` occupies bytes `2..6`. Use character boundaries and keep combining characters with their base glyph.
+- Install a font for each script you expect. The `MissingGlyphs` event identifies the output and caption ID and gives the missing count without the subtitle text.
+
+The renderer composites glyph coverage, outline and shadow over the chosen background. The resulting buffer uses premultiplied alpha. With a transparent background, unaffected pixels stay transparent. Input pass-through is enforced by the surface independently of pixel opacity.
+
+## Surface lifetime
+
+A snapshot cache keys frames by output and caption ID. It checks caption identity, geometry, scale, style and stacking offset before reusing a frame. Hide, clear, expiry or display loss releases obsolete entries. The renderer waits for display events, updates and expiration deadlines when idle.
+
+Wayland holds shared memory until the compositor releases it. Two active slots for a caption on an output, or 128 MiB of outstanding slots, can defer a newer frame. Release wakes the renderer to submit the latest pending state. Fractional scaling uses a viewport to map the raster to logical dimensions when supported. X11 uses a background pixmap for each caption window.
+
+See the [per-frame and per-submission limits](LIBRARY.md#caption-limits) before choosing very large font sizes on high-DPI outputs.

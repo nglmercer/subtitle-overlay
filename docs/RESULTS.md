@@ -4,7 +4,20 @@ For the latest measurements against `3d00f66`, see [startup, CPU use, translatio
 
 The desktop client migrated to Rust and ONNX Runtime. These checks were performed on CachyOS x86-64, AMD BC-250, Rust 1.100.1, GTK 4.24 and ONNX Runtime 1.32.0. The ONNX sessions used the CPU. The [earlier validation report](https://github.com/nglmercer/subtitle-overlay/blob/9f40066/docs/RESULTS.md) covers a different speech pipeline. Its one-hour concurrent measurements, microphone run and translation review cannot establish performance or quality for the current application.
 
-## Current client
+## Release checks for v0.1.0
+
+| Check | Scope and result |
+| --- | --- |
+| Build | Rust formatting, Clippy with warnings denied and 28 default workspace tests passed. The 15 opt-in tests require separate runs |
+| Display | English and Spanish settings and the native overlay were captured with isolated displays. The [Wayland screenshot](wayland.png) uses a fullscreen player on Sway with synthetic Spanish speech |
+| Translation | All 18 fixed translation outputs matched the previous ONNX build. See [warm timings](PERFORMANCE.md#translation) |
+| Routing | Both speech backends routed 24 ES/EN recordings and held 96 other-language recordings. Four of 24 short synthetic clips still had routing or delivery errors on each backend |
+| Recovery | A private Vulkan worker was stopped during capture. CPU retried the next utterance, the audio stream stayed open, and a new session returned to Vulkan |
+| Distribution | The Linux archive targets x86-64. The binaries reference GLIBC_2.43. See [installation](INSTALL.md) for the source build and external dependencies |
+
+These checks used files and a private sound server. They do not establish recognition quality on a particular microphone. See the [test checklist](VALIDATION.md) for pending hardware and long-session work.
+
+## Earlier client checks
 
 | Check | Observation |
 | --- | --- |

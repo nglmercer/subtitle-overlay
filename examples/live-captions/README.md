@@ -1,34 +1,89 @@
-# Live captions
+# Live Captions CLI
 
-The Rust client links directly to subtitle-overlay. Audio capture uses libpulse, including PipeWire's PulseAudio server. File input accepts 16 kHz mono PCM16 WAV. The app tries [Vulkan](../../docs/MODELS.md#optional-vulkan-speech) on a local native Fluid installation, then falls back to ONNX Runtime on CPU.
+[Desktop installation](../../docs/INSTALL.md) · [Guía de escritorio](../../docs/DESKTOP.md) · [Model files](../../docs/MODELS.md) · [Example TOML](config.example.toml)
+
+The Rust client accepts mono 16 kHz PCM16 WAV files or PulseAudio sources, including PipeWire's PulseAudio server. It draws native captions or emits events without opening a display. Audio processing runs locally.
 
 ## Build
 
-Use the [desktop setup](../../README.md#desktop-application). For a CLI-only build, use `cargo build --release --locked -p live-captions --no-default-features`. The CLI-only binary still requires libpulse. Run the following from the workspace root.
+Use the [desktop build](../../docs/INSTALL.md#build-from-source) for the GUI and CLI together. To omit GTK and the tray, build with the following command from the workspace root. The CLI still links to libpulse.
+
+```sh
+cargo build --release --locked -p live-captions --no-default-features
+```
+
+Use `bin=target/release/live-captions` in a checkout or `bin=./bin/live-captions` in the extracted Linux archive. The examples below use a source checkout.
+
+## Verify a translation without recording
+
+Install [ONNX Runtime](../../docs/MODELS.md#runtime-and-storage) first. The initial Tiny setup downloads about 1.36 GB from an empty cache.
 
 ```sh
 bin=target/release/live-captions
-"$bin" prepare --model tiny
-"$bin" verify --model tiny
-"$bin" translate es-en "Buenos días a todos."
-"$bin" translate en-es "Good morning, everyone."
-"$bin" --file sample.wav --metrics --no-overlay
-"$bin" --mic default --mode bilingual
+"$bin" prepare --model tiny --mode bilingual
+"$bin" verify --model tiny --mode bilingual
+"$bin" translate es-en "Buenos días a todos." --model tiny
+"$bin" translate en-es "Good morning, everyone." --model tiny
 ```
 
-- `prepare` fetches missing or damaged files after checking their manifest entries. `verify` works offline. Both generate the encoder and decoder graphs locally. Use `--mode original` to prepare just speech. After upgrading, run `prepare` with translation enabled once to add the fastText language detector. Older caches keep working with more conservative detection.
-- `--speech-device cpu|vulkan` overrides the speech backend for a CLI run. GTK always selects automatically.
-- `--model tiny|small|base` chooses a pair. Each preset has separate ES → EN and EN → ES weights. `--models PATH` overrides the model root for a CLI invocation.
-- `--mode bilingual|original|translation` determines which text is shown. Translation-only mode shows the original for uncertain languages or an unavailable translator. The lifetime starts at recognition, so a translation that takes longer than `ttl_ms` can expire before it appears.
-- `--file` processes audio as quickly as the pipeline permits. `--mic DEVICE` starts recording, including for headless operation. Use Ctrl+C to end CLI capture.
-- `--metrics` outputs IDs and routing decisions. `--print-text` explicitly prints transcripts and translations. `--no-partials` skips provisional inference. `--no-overlay` runs without a display.
-- The sidebar’s **Auto**, **EN** and **ES** buttons set `language = "system"`, `"en"` or `"es"` in the saved profile. This controls app labels, tray menus, CLI help and diagnostics. Speech recognition, translation routing, CLI flags and JSON keys stay the same. Auto uses the first nonempty value of `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`, taking the first supported language in a colon-separated list and falling back to English. System dialogs and third-party errors can still use their own locale.
-- `--config PATH` selects the profile. Valid GUI edits and external changes apply live. **Save changes** (Ctrl+S) persists GUI edits. CLI settings are read at startup. Use `preview` to check the native renderer without loading any models.
+`prepare` fetches missing or damaged files. `verify` checks them offline. Both can generate the local translation graphs. Use `--mode original` for speech alone. The `translate` command uses the selected neural model and an explicit direction. Automatic detection and short-phrase matching belong to the speech pipeline.
+
+## Replay a file or start the microphone
+
+```sh
+"$bin" preview
+"$bin" --file sample.wav --no-partials --metrics --no-overlay
+"$bin" --file sample.wav --speech-device cpu --mode translation
+```
+
+`preview` displays a static sample without loading models. File playback runs as fast as inference allows. To start live recording deliberately, run `"$bin" --mic default --mode bilingual`. Replace `default` with a name from `pactl list short sources`. Stop CLI recording with **Ctrl+C**.
+
+| Option | Effect |
+| --- | --- |
+| `--config PATH` | Read an alternate TOML profile at startup |
+| `--models PATH` | Override the model root for this CLI invocation |
+| `--model tiny`, `small` or `base` | Choose the matching ES → EN and EN → ES weights |
+| `--mode bilingual`, `original` or `translation` | Show both, just the original or the translation with fallback |
+| `--speech-device cpu` or `vulkan` | Force CPU or attempt the native Vulkan worker with automatic CPU fallback |
+| `--no-partials` | Skip provisional recognition |
+| `--no-overlay` | Run without a display |
+| `--metrics` | Emit line-delimited JSON events on stdout |
+| `--print-text` | Print transcripts and translations to stdout |
+
+### Event stream
+
+For machine-readable output, keep `--print-text` off and read stdout separately from stderr. Status messages on stderr follow the interface language. JSON keys and command flags stay the same. A partial event can share its ID with the final. Translation may arrive after a newer original.
+
+```jsonl
+{"engine":"speech","progress":null}
+{"engine":"translation","progress":1.0}
+{"final":true,"id":1,"route":"es-en"}
+{"id":1,"translated":true}
+{"final":true,"id":2,"route":null}
+```
+
+A null progress value means work is underway without a fraction. A null route on a final means that no translation was requested. The `translated` event confirms delivery. A selected route alone cannot confirm that the translation arrived before expiry.
+
+## Profiles and live updates
+
+The default profile is `$XDG_CONFIG_HOME/subtitle-overlay/config.toml`, usually `~/.config/subtitle-overlay/config.toml`. CLI runs read it once. Launch `"$bin" gui --config PATH` to use another profile in the desktop build. In the GUI, save changes with **Ctrl+S**. Valid external edits reload automatically and can replace unsaved form changes.
+
+| Setting | Values and defaults |
+| --- | --- |
+| `language` | `system`, `en` or `es`. The interface language is independent of the spoken language |
+| `partial_ms` | 200–5000 ms, default 1800. Ignored when partials are disabled or only translations are visible |
+| `ttl_ms` | 300–60000 ms, default 5000. Translation uses the remaining lifetime |
+| `backend` | `auto`, `x11`, `wayland` or `gnome`. See [platform selection](../../docs/BACKENDS.md) |
+| `monitor` | `all` or an exact output name |
+| `models` | Absolute directory or a path starting with `~/` |
+
+See [all profile fields](config.example.toml). Automatic UI language selection checks `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` in order. It uses the first supported language in the first nonempty value and falls back to English.
 
 ## Processing
 
-Silero VAD tracks 32 ms blocks with six blocks of pre-roll and ends an utterance after 10 quiet blocks (320 ms) or 15 seconds. Fluid transcribes on a dedicated worker. Partial requests are skipped under load and in translation-only mode. With that mode selected a pending translation stays hidden until it succeeds or the worker reports fallback. The translation meter explains when language detection keeps the original. The language policy considers earlier reliable partials and checks the final transcript for conflicting five-word windows. Segmentation, speech recognition setup and both translation loaders start together. Up to two segments can wait for speech recognition. The desktop can reuse the initialized models for 20 seconds after a session ends. Each session opens its own audio source and creates fresh VAD state. Exact short utterances like “Hello!” can be translated directly before neural inference. A warm translation worker handles the remaining final sentences in order. File playback applies backpressure when the queue is full. Live capture keeps its bounded latency policy. Each direction may fail independently. The display keeps the two newest caption IDs, checks their lifetime on every update and uses the remaining TTL for a translation. Stopping or restarting drops the old event channel.
+1. Silero VAD reads 32 ms blocks, keeps six blocks of pre-roll and ends a phrase after ten quiet blocks or a 15-second cap. Segmentation starts while speech and translation models load.
+2. Fluid uses a compatible [Vulkan installation](../../docs/MODELS.md#optional-vulkan-speech) or ONNX on CPU. The two-slot queue skips partial work under load. Translation-only mode waits for a final.
+3. Whole-phrase matches can bypass Marian. Otherwise the language policy checks the final transcript and earlier partial evidence. Other languages and uncertain phrases retain their original text.
+4. A translation worker processes final requests in order. Files wait for queue space. Live capture can fall back to the original when overloaded. The display keeps the newest two IDs. A late translation cannot extend the lifetime.
 
-For local tuning, set `FLUID_THREADS` for the CPU speech encoder or `CAPTIONS_MT_THREADS` for each translation session. Both accept 1–12. Default caps are six for speech, three for Tiny and four for Small and Base. The [performance report](../../docs/PERFORMANCE.md) includes replay and thread benchmarks.
-
-See [model details](../../docs/MODELS.md) and [observed limitations](../../docs/RESULTS.md).
+For local tuning, set `FLUID_THREADS` for the CPU speech encoder or `CAPTIONS_MT_THREADS` for each translation session. Both accept 1–12. Default caps are six for speech, three for Tiny and four for Small and Base. See the [performance report](../../docs/PERFORMANCE.md) for measurements, reproduction commands and known recognition errors.

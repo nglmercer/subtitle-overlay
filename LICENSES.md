@@ -1,6 +1,14 @@
-# Notices
+# Licenses and third-party notices
+
+[Linux archive contents](README.md#native-sdk) · [Model manifest](examples/live-captions/models.tsv) · [Model revisions](docs/MODELS.md#translation)
+
+## Included in the release
 
 Original library, client, test, packaging and extension code uses the [MIT license](LICENSE). Dependencies, runtimes and models retain their licenses. The SDK includes available Cargo dependency notices under `licenses/`. The whatlang 0.18 license comes from the [corresponding source revision](https://github.com/greyblake/whatlang-rs/blob/584009bbdbd715681fc1c144ac986814104bedbc/LICENSE).
+
+The Linux archive includes the C header, client, native executables and shared library. The extension ZIP includes its own copy of `LICENSE`. The release checksums cover the archive and extension. In a source checkout, `Cargo.lock` identifies the Rust packages used by the build.
+
+## Installed separately
 
 | Component | Source and notice |
 | --- | --- |
@@ -12,5 +20,7 @@ Original library, client, test, packaging and extension code uses the [MIT licen
 | Base v3 | [Model references](docs/MODELS.md), CC BY 4.0 as reported by the model cards |
 | ONNX Runtime | [Microsoft](https://github.com/microsoft/onnxruntime), separately installed |
 | GTK4 and libpulse | System libraries, separately installed |
+
+## Generated files
 
 The client creates local ONNX graphs from the translation weights. The SDK excludes all model weights, generated ONNX graphs, GTK4, libpulse and ONNX Runtime. Preserve upstream attribution and review the applicable terms before redistributing those components.

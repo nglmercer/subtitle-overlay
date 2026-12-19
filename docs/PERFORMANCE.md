@@ -1,6 +1,15 @@
 # Live Captions performance
 
-Measurements on CachyOS x86-64, AMD BC-250, RADV GFX1013 and ONNX Runtime 1.32.0. The baseline is the release build of `3d00f66`. Both builds used the same local model files. The desktop preferred Fluid GGUF on Vulkan. The CPU path used Fluid INT8 ONNX. Translation used Marian FP32 ONNX on CPU in both cases. All tests used files or a private PulseAudio source. No physical microphone was used.
+[Capture and idle CPU](#desktop-capture-and-idle-cpu) · [Startup](#fresh-processes) · [Translation](#translation) · [Short speech](#short-speech-and-language-routing) · [Reproduce](#reproduce)
+
+## Choosing settings
+
+- Start with **Tiny**. The warmed ES → EN and EN → ES medians here were 97 and 102 ms. Accuracy depends on the sentence. See the [original engine comparison](RESULTS.md#translation-engines) for earlier paired examples.
+- For fewer recognition passes, turn off **Show words as I speak**. Translation-only mode already skips partial transcripts.
+- If the first translated line disappears, allow more display time before changing model size. The five-second lifetime includes the wait for translation.
+- Compare cold and warm runs separately. Opening the audio input, loading a model and displaying a translated caption are three different measurements.
+
+Measurements on CachyOS x86-64, AMD BC-250, RADV GFX1013 and ONNX Runtime 1.32.0. The baseline is the release build of [`3d00f66`](https://github.com/nglmercer/subtitle-overlay/commit/3d00f66). The updated build is [`80b8307`](https://github.com/nglmercer/subtitle-overlay/commit/80b8307). Both builds used the same local model files. The desktop preferred Fluid GGUF on Vulkan. The CPU path used Fluid INT8 ONNX. Translation used Marian FP32 ONNX on CPU in both cases. All tests used files or a private PulseAudio source. No physical microphone was used.
 
 ## Desktop capture and idle CPU
 

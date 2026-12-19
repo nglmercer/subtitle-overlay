@@ -1,10 +1,56 @@
 # Subtitle Overlay
 
-Passive Unicode captions for Linux. The Rust library draws text over composited X11 and Wayland applications without taking keyboard focus or occupying the input region. The optional **Live Captions** desktop client transcribes speech locally, translates Spanish and English in both directions and displays other transcripts unchanged.
+[Download for Linux](https://github.com/nglmercer/subtitle-overlay/releases/latest) · [Guía en español](docs/DESKTOP.md) · [Rust and C API](docs/LIBRARY.md) · [Desktop compatibility](docs/BACKENDS.md)
 
-[Guía en español](docs/DESKTOP.md) · [Rust API and C ABI](docs/LIBRARY.md) · [Compatibility](docs/BACKENDS.md) · [Results](docs/RESULTS.md) · [Performance](docs/PERFORMANCE.md)
+Display captions over other Linux applications while clicks, scrolling and keyboard focus stay with the application underneath. Use the **Rust library** to display your own text, or run **Live Captions** to transcribe a microphone and translate Spanish and English locally.
+
+![A Spanish subtitle with its English translation over an audio waveform in a fullscreen Wayland player](docs/wayland.png)
+
+*Live Captions on Sway. The player draws the waveform of a synthetic Spanish recording. The separate overlay draws the two lines of text.*
+
+## Start here
+
+| I want to… | First step |
+| --- | --- |
+| See a caption without downloading models | Run `./bin/timed` from the [Linux archive](docs/INSTALL.md) |
+| Translate my microphone | [Install Live Captions](docs/INSTALL.md) and follow [Quick setup](#desktop-application) |
+| Process a WAV or collect timing events | Use the [command line](examples/live-captions/README.md) |
+| Show captions from my own program | [Embed the renderer](#try-the-library) or [link the C library](docs/LIBRARY.md#c-abi-v1) |
+| Use GNOME Wayland | Install the [GNOME Shell 51 extension](integrations/gnome-shell/README.md) |
+
+X11 needs a compositor and input shapes. Wayland needs Layer Shell or the GNOME adapter. Fullscreen and screen recording behavior depends on the compositor. See the [tested environments](docs/BACKENDS.md#compatibility-matrix).
+
+## Desktop application
+
+![Live Captions showing the original Spanish sentence and its English translation with independent speech and translation times](docs/desktop-en.png)
+
+The GTK4 desktop app has English and Spanish controls. **Auto**, **EN** and **ES** change the interface. Speech detection stays automatic.
+
+1. Open **Guide → Choose input**. Select the microphone, caption mode and translation size. Start with Tiny for low latency.
+2. Press **F1**, then **Prepare & save**. A new Tiny installation downloads about 1.36 GB. Preparation checks ONNX Runtime and verifies model files. The microphone stays off.
+3. Choose the monitor and position in **Display**, then the font and colors in **Text style**. **Alt+P** tests the overlay without recording. Save with **Ctrl+S**.
+4. Click **Start microphone**. Pause between sentences. **Stop microphone** releases the source. With a compatible tray, closing the window can leave capture running. **Ctrl+Q** quits.
+
+<details>
+<summary>View setup, display and typography controls</summary>
+
+![Quick setup with input, local models and placement checks](docs/setup-en.png)
+
+| Display and position | Text style |
+| --- | --- |
+| [![Display settings](docs/display-en.png)](docs/display-en.png) | [![Text style settings](docs/style-en.png)](docs/style-en.png) |
+
+</details>
+
+**Translation only** waits for a completed phrase. Other languages, ambiguous phrases and unavailable translations can retain the original. A local dictionary handles common short replies. Speech recognition can still miss or reverse words, so use **Both languages** to check the transcript.
+
+Audio and inference stay on the device. The app uses a compatible local Fluid Vulkan installation when available and falls back to CPU. Translation uses ONNX Runtime on CPU. After stopping capture, the app keeps compatible models in memory for 20 seconds for a faster restart.
+
+[Model setup and sizes](docs/MODELS.md) · [Profile example](examples/live-captions/config.example.toml) · [Benchmarks and known errors](docs/PERFORMANCE.md)
 
 ## Try the library
+
+The renderer accepts UTF-8 captions without GTK, a microphone or any speech models. From a source checkout, try a timed caption, interactive input or output selection.
 
 ```sh
 cargo run --locked -p subtitle-overlay --example timed
@@ -12,7 +58,7 @@ cargo run --locked -p subtitle-overlay --example basic
 cargo run --locked -p subtitle-overlay --example multi_monitor
 ```
 
-The timed example displays a three-second caption. The basic example replaces it with each input line and clears it on an empty line. Use fonts covering the intended languages. X11 requires compositing and input shape support. Wayland requires Layer Shell or the optional [GNOME Shell 51 extension](integrations/gnome-shell/README.md).
+In `basic`, type a line to replace the caption, an empty line to clear it and Ctrl+D to close. To embed the library, add the [dependency](docs/LIBRARY.md) and keep the handle alive while the text is visible.
 
 ```rust
 use std::time::Duration;
@@ -20,36 +66,16 @@ use subtitle_overlay::{Caption, Overlay, Result};
 
 fn main() -> Result<()> {
     let overlay = Overlay::new()?;
-    overlay.upsert(Caption::new("speech", "¡Hola!").ttl(Duration::from_secs(3)))?;
+    let caption = Caption::new("greeting", "¡Hola!\nHello!").ttl(Duration::from_secs(3));
+    overlay.upsert(caption)?;
     std::thread::sleep(Duration::from_secs(4));
     overlay.close()
 }
 ```
 
-Depend on `crates/subtitle-overlay` to embed the renderer. The optional app and model dependencies are separate Cargo packages.
-
-## Desktop application
-
-![GTK4 settings, speech and translation progress](docs/desktop-en.png)
-
-Use Rust 1.92 or newer, a C toolchain, pkg-config, GTK 4 and libpulse development files. Voice and translation require the native ONNX Runtime shared library. Set `ORT_DYLIB_PATH` to its absolute path or install it as `~/.local/share/subtitle-overlay/libonnxruntime.so`. See [model setup](docs/MODELS.md).
-
-```sh
-cargo build --release --locked -p live-captions
-target/release/live-captions install
-target/release/live-captions gui
-```
-
-1. In **Guide**, click **Choose input** to select a microphone, caption mode and translation model. Return with **F1**. **Prepare & save** checks ONNX Runtime, verifies local files, downloads missing or damaged models and saves the profile on success. Recording stays off.
-2. Use **Display** to place captions and **Text style** to change fonts and colors. **Test overlay** (**Alt+P**) shows a sample on the desktop without opening the microphone.
-3. Choose **Auto**, **EN** or **ES** in the sidebar. The window and tray change language immediately, independently of speech detection. **Save changes** (**Ctrl+S**) keeps the choice. External edits to the TOML profile reload automatically.
-4. Click **Start microphone** when ready. The two meters track recognition and translation separately. **Ctrl+1** through **Ctrl+4** open Voice, Display, Text style and Models. After changing translator size, use **Models → Prepare models** with the microphone off.
-
-The desktop tries the local [Fluid Vulkan installation](docs/MODELS.md#optional-vulkan-speech) first and falls back to ONNX on CPU automatically. After you start the microphone, audio segmentation runs while speech and both translation directions load. Stopping releases the microphone. The desktop keeps compatible models in memory for 20 seconds for quick restarts. Short greetings and common replies can use the built-in dictionary. Translation models and voice activity detection run through ONNX Runtime.
-
-See the [CLI and offline usage](examples/live-captions/README.md) and [example TOML](examples/live-captions/config.example.toml). The app uses GTK4 via gtk-rs, StatusNotifierItem via ksni and ONNX Runtime via ort. No separate speech service or interpreter is needed.
-
 ## Native SDK
+
+From a checkout with the [build dependencies](docs/INSTALL.md#build-from-source), build the library, examples and GTK client before packaging.
 
 ```sh
 cargo build --release --locked --workspace --lib --examples
@@ -58,8 +84,12 @@ cargo run --locked -p overlay-package
 (cd target/dist && sha256sum --check SHA256SUMS)
 ```
 
-The archive contains the native library, C header and sample, Rust example binaries, desktop app, docs and notices. The GNOME extension ships separately. Model assets and the shared ONNX runtime are external. For a standalone C host, see [examples/client.c](examples/client.c).
+The archive includes the desktop app, three examples, C shared library, header, [C client](examples/client.c), docs and notices. The GNOME extension is a separate ZIP. The runtime and model files are installed separately.
 
-## Development
+## Project documentation
 
-[Plan](PLAN.md) · [Architecture](docs/ARCHITECTURE.md) · [Rendering](docs/RENDERING.md) · [Validation](docs/VALIDATION.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [Third-party notices](LICENSES.md)
+| Topic | Read |
+| --- | --- |
+| Design and integration | [Architecture](docs/ARCHITECTURE.md) · [Rendering](docs/RENDERING.md) · [Platform backends](docs/BACKENDS.md) |
+| Testing | [Validation checklist](docs/VALIDATION.md) · [Results](docs/RESULTS.md) · [Performance](docs/PERFORMANCE.md) |
+| Development | [Roadmap](PLAN.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](LICENSES.md) |

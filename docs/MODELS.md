@@ -1,16 +1,37 @@
 # Local inference and model files
 
+[Installation](INSTALL.md) · [Command line](../examples/live-captions/README.md) · [Benchmarks](PERFORMANCE.md) · [Licenses](../LICENSES.md)
+
+## Download sizes
+
+The download estimate comes from the [pinned manifest](../examples/live-captions/models.tsv). Each translation preset includes both language directions. Installed files are reused. Values are decimal GB and exclude generated graphs, the optional Vulkan installation and ONNX Runtime.
+
+| Selection | Download from an empty folder | What it adds |
+| --- | ---: | --- |
+| Original only | 0.80 GB | Fluid INT8, vocabulary, configuration and Silero VAD |
+| Tiny | 1.36 GB | Speech, language detection and 0.56 GB of translation files |
+| Small | 1.43 GB | Speech, language detection and 0.63 GB of translation files |
+| Base | 2.67 GB | Speech, language detection and 1.87 GB of translation files |
+
+Start with Tiny. To change presets, prepare the desired pair while the microphone is off. If you use the command line, specify `--mode bilingual` to override a saved original-only profile. No microphone or model download is needed for `preview`.
+
+## Runtime and storage
+
 The desktop and CLI try Vulkan for speech first. Voice activity detection, neural translation and the CPU recognition fallback run through `ort` on CPU. Build prerequisites and the UI are described in [the project README](../README.md). The native ONNX Runtime library is loaded dynamically. The tested x86-64 host used version 1.32.0 with the bindings' API 28 feature. See [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases) for platform builds.
 
-The desktop launcher inherits its environment from the desktop session. One option for a per-user install is to copy the runtime shared object into the application's data directory.
+The loader checks `ORT_DYLIB_PATH` first, then the application data directory and finally the system library name `libonnxruntime.so`. The menu launcher inherits the desktop environment. To make the runtime available from the launcher, replace the sample path below with the actual library file. From the unpacked archive use `./bin/live-captions` in place of `target/release/live-captions`.
 
 ```sh
 install -Dm755 /path/to/libonnxruntime.so "${XDG_DATA_HOME:-$HOME/.local/share}/subtitle-overlay/libonnxruntime.so"
-target/release/live-captions prepare --model tiny
-target/release/live-captions verify --model tiny
+target/release/live-captions prepare --model tiny --mode bilingual
+target/release/live-captions verify --model tiny --mode bilingual
 ```
 
-A profile's `models` field overrides `SUBTITLE_MODELS`. Otherwise the app uses the models directory under its XDG data directory. A development build can reuse an existing workspace `models/` when the XDG cache is absent. The [manifest](../examples/live-captions/models.tsv) records the exact relative path, length in bytes, SHA-256 and pinned URL for each of 38 files. The executable embeds the manifest. Preparation writes verified temporary downloads atomically. Loading each engine verifies its own files. The desktop can retain an initialized engine for 20 seconds after capture stops. Reuse checks its model directory, preset and file metadata including device, inode, size and change time. An incompatible or incomplete model set is discarded. A stopped or failed GPU worker is probed again at the next start. New loads still verify the pinned digests. The original-only mode needs no translation files.
+The CLI flag `--models PATH` overrides the profile's `models` field. That field takes priority over `SUBTITLE_MODELS`. The installed default is `$XDG_DATA_HOME/subtitle-overlay/models`, usually `~/.local/share/subtitle-overlay/models`. A development build can reuse an existing workspace `models/` when the XDG cache is absent.
+
+The [manifest](../examples/live-captions/models.tsv) records the exact relative path, length in bytes, SHA-256 and pinned URL for each of 38 files. The executable embeds the manifest. Preparation writes verified temporary downloads atomically. Loading each engine verifies its own files.
+
+The desktop can retain an initialized engine for 20 seconds after capture stops. Reuse checks its model directory, preset and file metadata including device, inode, size and change time. An incompatible or incomplete model set is discarded. A stopped or failed GPU worker is probed again at the next start. New loads still verify the pinned digests. The original-only mode needs no translation files.
 
 ## Speech
 
