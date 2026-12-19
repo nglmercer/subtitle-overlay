@@ -18,6 +18,17 @@ Recorded on CachyOS x86-64, AMD BC-250 with RADV, Rust 1.100.1, Python 3.14.10. 
 | Speech | Synthetic Spanish, English and French WAV replayed through Fluid Speech Pro on Vulkan and the native Sway overlay. Also passed through a private PulseAudio monitor and the X11 client. Final routes were ES → EN, EN → ES and original only |
 | Performance | Short X11 run of 93 updates, p95 2.56 ms to submission and about 20 MiB RSS including Python. This measures command submission through the client event, excluding compositor scanout |
 
+## Stability
+
+Both runs used the release library, one Python client and changing bilingual text with a 100 ms pause after each submission. The test includes a first caption and a style command in the revision counter. Samples were taken at roughly one-minute intervals. RSS includes the Python process, the binding, fonts and the native renderer. The two-second idle CPU sample rounded to 0.00% on both runs.
+
+| Isolated desktop | Duration | Last revision | Submission p95 | Highest sampled RSS | Final RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sway, two virtual displays | 60 min | 34,597 | 5.23 ms | 22.2 MiB | 12.1 MiB |
+| KWin, one virtual display | 24 min | 14,142 | 2.00 ms | 21.0 MiB | 15.8 MiB |
+
+An earlier Sway run was interrupted by SIGTERM after roughly 35 minutes. The full one-hour run used a separate temporary user service and completed independently. A missing swaybg executable produced a wallpaper warning. The unit containing the compositor, client and harness reported a 42.1 MiB memory peak and a 26.6 MiB swap peak. The trial exercises the overlay without continuous speech recognition.
+
 ## Timing
 
 Synthetic Spanish, English and French speech was streamed to a managed Fluid engine over loopback in 50 ms blocks paced by the monotonic clock. The engine used Vulkan and the two warm Tiny INT8 workers used two CPU threads each. Sway used two virtual outputs at 100% and 125%. Speech boundaries are estimated at −35 dB with gaps over 900 ms. Render time includes up to roughly 3 ms of polling. The endpoint is the Rust submission event. Display scanout, physical capture and device buffering are outside this benchmark.

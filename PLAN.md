@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-Implementation is underway across all phases. [Validation results](docs/RESULTS.md) track the checks performed and remaining gates. A phase is complete when its tests pass and its evidence is recorded in the report.
+The repository includes the native library, C SDK, desktop example, tray and GNOME Shell integration. [Validation results](docs/RESULTS.md) track the checks performed and remaining hardware and human evaluation gates. A phase is complete when its tests pass and its evidence is recorded in the report.
 
 | Phase | Work | Exit criterion |
 | --- | --- | --- |
