@@ -19,15 +19,7 @@ pub fn prepare(
         if !speech && cfg.mode == "original" {
             continue;
         }
-        let prefix = if speech {
-            "onnx/fluid/".to_string()
-        } else {
-            format!("hf/{}-", cfg.model)
-        };
-        let mut files: Vec<_> = artifacts(&prefix).collect();
-        if !speech {
-            files.extend(artifacts("lid/"));
-        }
+        let files = selected(cfg, speech);
         ensure!(!files.is_empty(), "manifest missing");
         let total = files.iter().map(|r| r.1).sum::<u64>();
         let mut done = 0;
@@ -93,9 +85,36 @@ pub fn verified(path: &Path, size: u64, expected: &str) -> Result<bool> {
     Ok(format!("{:x}", hash.finalize()) == expected)
 }
 
-fn artifacts(
-    prefix: &str,
-) -> impl Iterator<Item = (&'static str, u64, &'static str, &'static str)> + '_ {
+type Artifact = (&'static str, u64, &'static str, &'static str);
+fn selected(cfg: &Config, speech: bool) -> Vec<Artifact> {
+    if speech {
+        artifacts("onnx/fluid/").collect()
+    } else if cfg.mode == "original" {
+        Vec::new()
+    } else {
+        artifacts(&format!("hf/{}-", cfg.model))
+            .chain(artifacts("lid/"))
+            .collect()
+    }
+}
+
+#[cfg(feature = "desktop")]
+pub fn pending_bytes(cfg: &Config) -> u64 {
+    // A quick estimate for setup. Preparation still checks every digest.
+    [true, false]
+        .into_iter()
+        .flat_map(|speech| selected(cfg, speech))
+        .filter(|(name, size, _, _)| {
+            !cfg.models
+                .join(name)
+                .metadata()
+                .is_ok_and(|m| m.len() == *size)
+        })
+        .map(|(_, size, _, _)| size)
+        .sum()
+}
+
+fn artifacts(prefix: &str) -> impl Iterator<Item = Artifact> + '_ {
     include_str!("../models.tsv")
         .lines()
         .filter(move |s| s.starts_with(prefix))

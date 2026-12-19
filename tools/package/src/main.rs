@@ -53,6 +53,7 @@ fn main() -> Result<()> {
         "examples/live-captions/config.example.toml",
         "examples/live-captions/models.tsv",
         "examples/live-captions/captions.svg",
+        "examples/live-captions/src/phrases.rs",
     ] {
         files.insert(name.into(), name.into());
     }

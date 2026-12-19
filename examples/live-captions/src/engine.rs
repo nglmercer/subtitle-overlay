@@ -1,8 +1,9 @@
-use crate::language::Detector;
+mod translation;
 use crate::{
     audio::{self, Segment},
     config::Config,
-    translate::{self, Translator},
+    language::Detector,
+    translate,
 };
 use anyhow::Result;
 use parakeet_rs::Transcriber;
@@ -30,10 +31,12 @@ pub struct Session {
     stop: Arc<AtomicBool>,
     #[cfg(feature = "desktop")]
     settings: Arc<Settings>,
+    #[cfg(feature = "desktop")]
+    job: thread::JoinHandle<()>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release)
+        self.cancel()
     }
 }
 
@@ -59,6 +62,13 @@ impl Settings {
     }
 }
 impl Session {
+    pub fn cancel(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+    #[cfg(feature = "desktop")]
+    pub fn finished(&self) -> bool {
+        self.job.is_finished()
+    }
     #[cfg(feature = "desktop")]
     pub fn update(&self, cfg: &Config) {
         self.settings.ttl.store(cfg.ttl_ms, Ordering::Release);
@@ -74,11 +84,15 @@ impl Session {
         let abort = stop.clone();
         let settings = Arc::new(Settings::new(&cfg));
         let live = settings.clone();
-        thread::spawn(move || {
+        let job = thread::spawn(move || {
             let result = run(cfg, path, &tx, &abort, &live);
             let _ = tx.send(Event::End(result));
         });
+        #[cfg(not(feature = "desktop"))]
+        drop(job);
         Self {
+            #[cfg(feature = "desktop")]
+            job,
             rx,
             stop,
             #[cfg(feature = "desktop")]
@@ -103,136 +117,53 @@ fn run(
     let active = || !stop.load(Ordering::Acquire);
     progress(tx, true, "Cargando Fluid Speech", None);
     let env = translate::runtime()?;
-    let mut gpu = None;
-    let mut cpu = None;
-    let fallback = |err: &anyhow::Error| {
-        progress(
-            tx,
-            true,
-            format!("Vulkan falló · se usará CPU ({err})"),
-            None,
-        )
-    };
-    if cfg.speech_device == "vulkan" {
-        crate::models::check(&cfg.models, "onnx/fluid/silero_vad.onnx")?;
-        progress(tx, true, "Preparando Vulkan", None);
-        match crate::vulkan::Worker::start() {
-            Ok(worker) => gpu = Some(worker),
-            Err(err) => fallback(&err),
-        }
-    }
-    if gpu.is_none() {
-        cpu = Some(crate::speech::load(&cfg, &env)?);
-    }
-    let label = |using_gpu| {
-        if using_gpu {
-            "Fluid Vulkan"
-        } else {
-            "Fluid CPU"
-        }
-    };
-    progress(
-        tx,
-        true,
-        format!("{} listo", label(gpu.is_some())),
-        Some(1.),
-    );
-    if !active() {
-        return Ok(());
-    }
     let pending = AtomicUsize::new(0);
     thread::scope(|scope| -> Result<()> {
         let (send_mt, mt) = mpsc::sync_channel::<Request>(2);
 
-        let mt_env = &env;
-        let mt_cfg = &cfg;
-        let worker = scope.spawn(move || {
-            let cfg = mt_cfg;
-            let env = mt_env;
-            let mut pair = Vec::new();
-            let mut loaded = None;
-            let mut initialized = false;
-            while active() {
-                let target = live.model();
-                if !initialized || loaded != target {
-                    initialized = true;
-                    pair.clear();
-                    loaded = target;
-                    if let Some(name) = &loaded {
-                        for direction in ["es-en", "en-es"] {
-                            if !active() {
-                                return;
-                            }
-                            progress(tx, false, format!("Cargando {name} · {direction}"), None);
-                            match Translator::open(env, &cfg.models, name, direction) {
-                                Ok(model) => pair.push((direction, model)),
-                                Err(e) => {
-                                    progress(tx, false, format!("Sin {direction} · {e}"), Some(0.))
-                                }
-                            }
-                        }
-                    }
-                    let ready = match pair.len() {
-                        2 => "Ambos sentidos listos",
-                        1 => "Un sentido disponible",
-                        _ if loaded.is_some() => "Faltan modelos · se mostrará el original",
-                        _ => "Solo original",
-                    };
-                    progress(tx, false, ready, Some(pair.len() as f64 / 2.));
-                }
-                let req = match mt.recv_timeout(Duration::from_millis(100)) {
-                    Ok(request) => request,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                };
-                if !active() {
-                    return;
-                }
-                if loaded != live.model() {
-                    let _ = tx.send(Event::Fallback(req.id));
-                    continue;
-                }
-                if Instant::now() >= req.deadline {
-                    continue;
-                }
-                if let Some((direction, model)) = pair.iter_mut().find(|(d, _)| *d == req.direction)
-                {
-                    progress(tx, false, format!("Traduciendo {direction}"), None);
-                    let start = Instant::now();
-                    match model.translate(&req.text) {
-                        Ok(t)
-                            if !t.trim().is_empty()
-                                && Instant::now() < req.deadline
-                                && live.model() == loaded =>
-                        {
-                            let _ = tx.send(Event::Translated(req.id, t));
-                            progress(
-                                tx,
-                                false,
-                                format!("{direction} · {} ms", start.elapsed().as_millis()),
-                                Some(1.),
-                            );
-                        }
-                        _ => {
-                            let _ = tx.send(Event::Fallback(req.id));
-                            progress(tx, false, "Se conserva el original", Some(0.));
-                        }
-                    }
-                } else {
-                    let _ = tx.send(Event::Fallback(req.id));
-                    progress(
-                        tx,
-                        false,
-                        format!("Falta {} · original", req.direction),
-                        Some(0.),
-                    );
-                }
+        let worker = scope.spawn(|| translation::serve(&env, &cfg, live, tx, mt, active));
+        let mut gpu = None;
+        let mut cpu = None;
+        let fallback = |err: &anyhow::Error| {
+            progress(
+                tx,
+                true,
+                format!("Vulkan falló · se usará CPU ({err})"),
+                None,
+            )
+        };
+        if cfg.speech_device == "vulkan" {
+            crate::models::check(&cfg.models, "onnx/fluid/silero_vad.onnx")?;
+            progress(tx, true, "Preparando Vulkan", None);
+            match crate::vulkan::Worker::start() {
+                Ok(worker) => gpu = Some(worker),
+                Err(err) => fallback(&err),
             }
-        });
+        }
+        if gpu.is_none() {
+            cpu = Some(crate::speech::load(&cfg, &env)?);
+        }
+        let label = |using_gpu| {
+            if using_gpu {
+                "Fluid Vulkan"
+            } else {
+                "Fluid CPU"
+            }
+        };
+        progress(
+            tx,
+            true,
+            format!("{} listo", label(gpu.is_some())),
+            Some(1.),
+        );
+        if !active() {
+            return Ok(());
+        }
         let (send_audio, audio) = mpsc::sync_channel::<Segment>(2);
         let env = &env;
         let cfg = &cfg;
         let outstanding = &pending;
+        let replay = file.is_some();
         let capture = scope.spawn(move || {
             let mut deliver = |segment: Segment| {
                 if !active() {
@@ -325,14 +256,14 @@ fn run(
             );
             if !text.is_empty() {
                 let mut direction = None;
+                let mut direct = None;
                 if segment.complete && live.model().is_some() {
-                    if mixed {
-                        progress(tx, false, "Habla mixta · original", Some(0.));
-                    } else {
-                        match detector.route(&text, previous) {
-                            Ok(pair) => direction = Some(pair),
-                            Err(reason) => progress(tx, false, reason, Some(0.)),
+                    match detector.resolve(&text, previous, mixed) {
+                        Ok((pair, translated)) => {
+                            direction = Some(pair);
+                            direct = translated;
                         }
+                        Err(reason) => progress(tx, false, reason, Some(0.)),
                     }
                 } else if !segment.complete {
                     if let Some(lang) = detector.partial(&text) {
@@ -347,16 +278,25 @@ fn run(
                     direction,
                 ));
                 if let Some(direction) = direction {
-                    let req = Request {
-                        id,
-                        direction,
-                        text,
-                        deadline: Instant::now()
-                            + Duration::from_millis(live.ttl.load(Ordering::Acquire)),
-                    };
-                    if send_mt.try_send(req).is_err() {
-                        let _ = tx.send(Event::Fallback(id));
-                        progress(tx, false, "Cola llena · solo original", Some(0.));
+                    if let Some(translated) = direct {
+                        let _ = tx.send(Event::Translated(id, translated));
+                        progress(tx, false, format!("{direction} · Diccionario"), Some(1.));
+                    } else {
+                        let req = Request {
+                            id,
+                            direction,
+                            text,
+                            deadline: Instant::now()
+                                + Duration::from_millis(live.ttl.load(Ordering::Acquire)),
+                        };
+                        if replay {
+                            send_mt
+                                .send(req)
+                                .map_err(|_| anyhow::anyhow!("Traductor detenido"))?;
+                        } else if send_mt.try_send(req).is_err() {
+                            let _ = tx.send(Event::Fallback(id));
+                            progress(tx, false, "Cola llena · solo original", Some(0.));
+                        }
                     }
                 }
             }
@@ -390,6 +330,7 @@ mod evaluation {
         let path = PathBuf::from(std::env::var("CAPTIONS_WAV")?);
         let cfg = Config {
             mode: "translation".into(),
+            speech_device: "cpu".into(),
             ..Config::default()
         };
         for _ in 0..2 {
@@ -439,7 +380,10 @@ mod evaluation {
         for (idx, row) in rows.iter().enumerate() {
             let lang = row["lang"].as_str().unwrap();
             let result = fluid.transcribe_file(folder.join(row["file"].as_str().unwrap()), None)?;
-            let decision = detector.route(&result.text, None).ok();
+            let decision = detector
+                .resolve(&result.text, None, false)
+                .ok()
+                .map(|r| r.0);
             if matches!(lang, "es" | "en") {
                 es_en += 1;
                 if decision.is_some_and(|r| r.starts_with(lang)) {

@@ -27,6 +27,8 @@ pub fn path() -> PathBuf {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub mic: String,
+    // Runtime override for CLI diagnostics only. The desktop always probes Vulkan.
+    #[serde(skip)]
     pub speech_device: String,
     pub mode: String,
     pub model: String,
@@ -73,7 +75,7 @@ impl Default for Config {
             });
         Self {
             mic: "default".into(),
-            speech_device: "cpu".into(),
+            speech_device: "vulkan".into(),
             mode: "bilingual".into(),
             model: "tiny".into(),
             models,
@@ -113,7 +115,7 @@ impl Config {
     pub fn parse(bytes: &str) -> Result<Self> {
         let mut table: toml::Table = toml::from_str(bytes)?;
         // Obsolete service and provisional prefix controls from the first desktop client.
-        for field in ["fluid_dir", "translate_stable_prefix"] {
+        for field in ["fluid_dir", "translate_stable_prefix", "speech_device"] {
             table.remove(field);
         }
         let mut c: Self = table.try_into()?;
@@ -254,6 +256,11 @@ mod tests {
         c.foreground = "bad".into();
         assert!(c.save(&p).is_err());
         assert_eq!(Config::load(&p)?, Config::default());
+        assert_eq!(
+            Config::parse("speech_device='cpu'")?.speech_device,
+            "vulkan"
+        );
+        assert!(!fs::read_to_string(&p)?.contains("speech_device"));
         assert!(Config::parse("model='../../foo'").is_err());
         Ok(())
     }

@@ -1,7 +1,6 @@
 # Copy selected keys to ~/.config/subtitle-overlay/config.toml.
 # models = "~/.local/share/subtitle-overlay/models"
 mic = "default"
-speech_device = "cpu" # "vulkan" uses a local Fluid GGUF installation with CPU fallback
 mode = "bilingual"
 model = "tiny"
 partials = true

@@ -27,9 +27,12 @@ fn verify(device: &str, missing: bool) -> Result<()> {
     if missing {
         command.env("FLUID_DIR", home.path());
     }
+    // Exercise the automatic GPU probe (including the missing-install case).
+    if device == "cpu" {
+        command.args(["--speech-device", "cpu"]);
+    }
     let output = command
         .env("XDG_CONFIG_HOME", home.path())
-        .args(["--speech-device", device])
         .args(["--metrics", "--no-overlay", "--no-partials", "--file"])
         .arg(audio)
         .output()?;

@@ -144,17 +144,18 @@ impl Translator {
                 let mut active = Vec::new();
                 for beam in beams {
                     if beam.0.last() == Some(&eos) {
-                        pool.push(beam);
+                        pool.push((beam.0, beam.1, None));
                     } else {
                         active.push(beam);
                     }
                 }
                 let batch = active.len();
                 let ids = active.iter().map(|b| b.0[step]).collect::<Vec<_>>();
-                let past = active
-                    .iter_mut()
-                    .flat_map(|b| b.2.drain(..))
-                    .collect::<Vec<_>>();
+                let width = slots * d;
+                let mut past = Vec::with_capacity(batch * step * width);
+                for beam in &active {
+                    past.extend_from_slice(&beam.2);
+                }
                 let scores = self.decoder.run(ort::inputs![
                     Tensor::from_array(([batch], ids))?,
                     TensorRef::from_array_view((
@@ -167,9 +168,6 @@ impl Translator {
                 let logits = scores[0].try_extract_tensor::<f32>()?.1;
                 let current = scores[1].try_extract_tensor::<f32>()?.1;
                 for (row, (output, score, _)) in active.into_iter().enumerate() {
-                    let width = slots * d;
-                    let mut cache = past[row * step * width..(row + 1) * step * width].to_vec();
-                    cache.extend_from_slice(&current[row * width..(row + 1) * width]);
                     let v = self.cfg.vocab_size as usize;
                     let logits = &logits[row * v..(row + 1) * v];
                     let n = output.len();
@@ -197,12 +195,26 @@ impl Translator {
                     for (id, v) in top {
                         let mut seq = output.clone();
                         seq.push(id as i64);
-                        pool.push((seq, score + (v - max) - z, cache.clone()));
+                        pool.push((seq, score + (v - max) - z, Some(row)));
                     }
                 }
                 pool.sort_by(|a, b| (b.1 / b.0.len() as f32).total_cmp(&(a.1 / a.0.len() as f32)));
                 pool.truncate(2);
-                beams = pool;
+                // Only the surviving, unfinished candidates need a KV history.
+                beams = pool
+                    .into_iter()
+                    .map(|(seq, score, row)| {
+                        let mut cache = Vec::new();
+                        if let Some(row) = row.filter(|_| seq.last() != Some(&eos)) {
+                            cache.reserve_exact((step + 1) * width);
+                            cache.extend_from_slice(
+                                &past[row * step * width..(row + 1) * step * width],
+                            );
+                            cache.extend_from_slice(&current[row * width..(row + 1) * width]);
+                        }
+                        (seq, score, cache)
+                    })
+                    .collect();
                 if beams.iter().all(|b| b.0.last() == Some(&eos)) {
                     break;
                 }

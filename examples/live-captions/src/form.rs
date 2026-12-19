@@ -8,11 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Options = &'static [(&'static str, &'static str)];
-type Section = (
-    &'static str,
-    &'static [(&'static str, &'static str, Options)],
-);
+mod fields;
+use fields::{Options, SECTIONS};
+
 enum Field {
     Input(gtk::Entry),
     Choice(gtk::ComboBoxText, Options),
@@ -32,93 +30,23 @@ impl Form {
             .build();
         let nav = gtk::StackSwitcher::builder()
             .stack(&tabs)
-            .halign(gtk::Align::Center)
+            .halign(gtk::Align::Fill)
+            .hexpand(true)
             .build();
+        widget.add_css_class("settings");
         widget.append(&nav);
         widget.append(&tabs);
         let mut fields = HashMap::new();
-        let sections: &[Section] = &[
-            (
-                "Voz",
-                &[
-                    (
-                        "mode",
-                        "Mostrar",
-                        &[
-                            ("bilingual", "Original y traducción"),
-                            ("original", "Solo original"),
-                            ("translation", "Solo traducción"),
-                        ],
-                    ),
-                    (
-                        "model",
-                        "Traductor",
-                        &[("tiny", "Tiny"), ("small", "Small"), ("base", "Base")],
-                    ),
-                    (
-                        "speech_device",
-                        "Aceleración de voz",
-                        &[
-                            ("cpu", "CPU · ONNX"),
-                            ("vulkan", "Vulkan · respaldo en CPU"),
-                        ],
-                    ),
-                    ("mic", "Micrófono", &[]),
-                    ("partials", "Avances en vivo", &[]),
-                    ("partial_ms", "Intervalo de avances (ms)", &[]),
-                    ("models", "Carpeta de modelos", &[]),
-                ],
-            ),
-            (
-                "Pantalla",
-                &[
-                    (
-                        "backend",
-                        "Sistema gráfico",
-                        &[
-                            ("auto", "Automático"),
-                            ("x11", "X11"),
-                            ("wayland", "Wayland"),
-                            ("gnome", "GNOME Shell"),
-                        ],
-                    ),
-                    ("monitor", "Monitor", &[]),
-                    (
-                        "placement",
-                        "Posición",
-                        &[
-                            ("top_center", "Arriba"),
-                            ("center", "Centro"),
-                            ("bottom_center", "Abajo"),
-                        ],
-                    ),
-                    ("margin", "Margen (px)", &[]),
-                    ("ttl_ms", "Duración (ms)", &[]),
-                    ("max_width", "Ancho máximo (px)", &[]),
-                ],
-            ),
-            (
-                "Texto",
-                &[
-                    ("family", "Familia tipográfica", &[]),
-                    ("font_size", "Tamaño (px)", &[]),
-                    ("foreground", "Color original", &[]),
-                    ("translation_color", "Color de traducción", &[]),
-                    ("outline_width", "Contorno (px)", &[]),
-                    ("max_lines", "Máximo de líneas", &[]),
-                ],
-            ),
-        ];
-        for (title, rows) in sections {
+        for (title, rows) in SECTIONS {
             let grid = gtk::Grid::builder()
-                .column_spacing(16)
+                .column_spacing(20)
                 .row_spacing(8)
                 .build();
             for (line, (key, label, values)) in rows.iter().enumerate() {
                 let label = gtk::Label::builder()
                     .label(*label)
                     .xalign(0.)
-                    .width_chars(22)
+                    .width_chars(23)
                     .build();
                 let field = if *key == "partials" {
                     Field::Toggle(gtk::Switch::builder().halign(gtk::Align::Start).build())
@@ -146,10 +74,88 @@ impl Form {
                 label.set_mnemonic_widget(Some(control));
                 control.update_property(&[gtk::accessible::Property::Label(label.text().as_str())]);
                 grid.attach(&label, 0, line as i32, 1, 1);
-                grid.attach(control, 1, line as i32, 1, 1);
+                if *key == "models" {
+                    let row = Panel::new(Horizontal, 8);
+                    row.append(control);
+                    let choose = gtk::Button::from_icon_name("folder-open-symbolic");
+                    choose.set_tooltip_text(Some("Elegir carpeta de modelos"));
+                    let entry = control.clone().downcast::<gtk::Entry>().unwrap();
+                    choose.connect_clicked(move |btn| {
+                        let window = btn
+                            .root()
+                            .and_then(|root| root.downcast::<gtk::Window>().ok());
+                        let dialog = gtk::FileChooserNative::new(
+                            Some("Carpeta de modelos"),
+                            window.as_ref(),
+                            gtk::FileChooserAction::SelectFolder,
+                            Some("Elegir"),
+                            Some("Cancelar"),
+                        );
+                        let _ = dialog.set_current_folder(Some(&gtk::gio::File::for_path(
+                            entry.text().as_str(),
+                        )));
+                        let field = entry.clone();
+                        dialog.connect_response(move |dialog, response| {
+                            if response == gtk::ResponseType::Accept {
+                                if let Some(folder) = dialog.file().and_then(|f| f.path()) {
+                                    field.set_text(&folder.to_string_lossy());
+                                }
+                            }
+                            dialog.destroy();
+                        });
+                        dialog.show();
+                    });
+                    row.append(&choose);
+                    grid.attach(&row, 1, line as i32, 1, 1);
+                } else if matches!(*key, "foreground" | "translation_color") {
+                    let row = Panel::new(Horizontal, 8);
+                    row.append(control);
+                    let picker = gtk::ColorButton::builder()
+                        .title(label.text())
+                        .use_alpha(false)
+                        .build();
+                    let entry = control.clone().downcast::<gtk::Entry>().unwrap();
+                    let swatch = picker.downgrade();
+                    entry.connect_changed(move |field| {
+                        if let (Some(p), Ok(color)) =
+                            (swatch.upgrade(), gtk::gdk::RGBA::parse(field.text()))
+                        {
+                            p.set_rgba(&color);
+                        }
+                    });
+                    picker.connect_color_set(move |p| {
+                        let c = p.rgba();
+                        let byte = |v: f32| (v * 255.).round() as u8;
+                        entry.set_text(&format!(
+                            "#{:02x}{:02x}{:02x}",
+                            byte(c.red()),
+                            byte(c.green()),
+                            byte(c.blue())
+                        ));
+                    });
+                    row.append(&picker);
+                    grid.attach(&row, 1, line as i32, 1, 1);
+                } else {
+                    grid.attach(control, 1, line as i32, 1, 1);
+                }
                 fields.insert(*key, field);
             }
-            tabs.add_titled(&grid, Some(title), title);
+            let page = Panel::new(Vertical, 10);
+            page.append(&grid);
+            let hint = match *title {
+                "Voz" => "Aceleración automática con Vulkan o CPU. «Solo traducción» espera la frase completa.",
+                "Pantalla" => "Usa all para todas las pantallas. Alt+P prueba la posición sin activar el micrófono.",
+                _ => "Usa el selector de color o escribe un valor hexadecimal. Los cambios se ven al instante.",
+            };
+            page.append(
+                &gtk::Label::builder()
+                    .label(hint)
+                    .css_classes(["hint"])
+                    .wrap(true)
+                    .xalign(0.)
+                    .build(),
+            );
+            tabs.add_titled(&page, Some(title), title);
         }
         let edited = Rc::new(Cell::new(None));
         for field in fields.values() {
@@ -189,6 +195,9 @@ impl Form {
         self.edited.set(None);
     }
     pub fn partial_controls(&self, cfg: &Config) {
+        if let Some(Field::Choice(model, _)) = self.fields.get("model") {
+            model.set_sensitive(cfg.mode != "original");
+        }
         let show = cfg.mode != "translation";
         if let Some(Field::Toggle(toggle)) = self.fields.get("partials") {
             toggle.set_sensitive(show);

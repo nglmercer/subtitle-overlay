@@ -40,7 +40,7 @@ target/release/live-captions install
 target/release/live-captions gui
 ```
 
-The default speech backend is CPU. On Linux with an existing Fluid GGUF and parakeet.cpp Vulkan installation, select **Voz → Aceleración de voz → Vulkan · respaldo en CPU**. The [setup guide](docs/MODELS.md#optional-vulkan-speech) explains prerequisites and fallback. Translation and voice activity detection still run through ONNX Runtime.
+On first launch choose your microphone and caption mode, then click **Preparar y guardar**. Press **F1** to reopen the guide. The desktop probes the local [Fluid Vulkan installation](docs/MODELS.md#optional-vulkan-speech) on each start and falls back to ONNX on CPU automatically. Speech and both translation directions load concurrently. Short greetings and common replies can take the built-in dictionary path. Translation models and voice activity detection run through ONNX Runtime.
 
 **Vista previa** displays sample text without starting audio. **Preparar modelos** verifies or downloads Fluid Speech Pro, Silero VAD and the selected translation pair. **Guardar** writes the shared TOML profile. External edits reload in the desktop app. **Iniciar micrófono** starts capture explicitly.
 

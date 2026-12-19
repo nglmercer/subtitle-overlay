@@ -22,6 +22,7 @@ struct Vad {
     session: Session,
     state: [f32; 256],
     window: [f32; 576],
+    sample_rate: Tensor<i64>,
 }
 impl Vad {
     fn probability(&mut self, samples: &[f32]) -> Result<f32> {
@@ -30,7 +31,7 @@ impl Vad {
         let out = self.session.run(ort::inputs![
           "input"=>TensorRef::from_array_view(([1,576],&self.window[..]))?,
           "state"=>TensorRef::from_array_view(([2,1,128],&self.state[..]))?,
-          "sr"=>Tensor::from_array((Vec::<usize>::new(),vec![16000i64]))?
+          "sr"=>&self.sample_rate
         ])?;
         let (_, next) = out["stateN"].try_extract_tensor::<f32>()?;
         self.state.copy_from_slice(next);
@@ -121,6 +122,7 @@ pub fn capture(
     let mut vad = Vad {
         session: translate::session(env, &cfg.models.join("onnx/fluid/silero_vad.onnx"))?,
         state: [0.; 256],
+        sample_rate: Tensor::from_array((Vec::<usize>::new(), vec![16000i64]))?,
         window: [0.; 576],
     };
     let mut endpoint = Endpoint::default();
@@ -173,6 +175,9 @@ pub fn capture(
                 while running() {
                     mic.read(&mut raw)
                         .map_err(|e| anyhow::anyhow!("Captura interrumpida: {e}"))?;
+                    if !running() {
+                        return Ok(());
+                    }
                     failures = 0;
                     for (s, b) in samples.iter_mut().zip(raw.as_chunks::<2>().0) {
                         *s = i16::from_ne_bytes([b[0], b[1]]) as f32 / 32768.;

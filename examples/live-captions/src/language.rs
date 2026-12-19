@@ -9,6 +9,16 @@ pub enum Language {
     Other,
 }
 
+impl Language {
+    pub fn direction(self) -> Option<&'static str> {
+        match self {
+            Self::Spanish => Some("es-en"),
+            Self::English => Some("en-es"),
+            Self::Other => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Detector(Option<FastText>);
 
@@ -54,6 +64,24 @@ impl Detector {
         self.identify(text, 0.90)
     }
 
+    pub fn resolve(
+        &self,
+        text: &str,
+        earlier: Option<Language>,
+        mixed: bool,
+    ) -> Result<(&'static str, Option<String>), &'static str> {
+        if mixed {
+            return Err("Habla mixta · original");
+        }
+        if let Some((route, translated)) = crate::phrases::lookup(text) {
+            if earlier.is_some_and(|lang| lang.direction() != Some(route)) {
+                return Err("Habla mixta · original");
+            }
+            return Ok((route, Some(translated)));
+        }
+        self.route(text, earlier).map(|pair| (pair, None))
+    }
+
     pub fn route(
         &self,
         text: &str,
@@ -62,9 +90,7 @@ impl Detector {
         let lang = self
             .identify(text, 0.60)
             .ok_or("Idioma incierto · original")?;
-        if lang == Language::Other {
-            return Err("Otro idioma · original");
-        }
+        let direction = lang.direction().ok_or("Otro idioma · original")?;
         let words = text.split_whitespace().collect::<Vec<_>>();
         if earlier.is_some_and(|l| l != lang)
             || words
@@ -73,11 +99,7 @@ impl Detector {
         {
             return Err("Habla mixta · original");
         }
-        Ok(if lang == Language::Spanish {
-            "es-en"
-        } else {
-            "en-es"
-        })
+        Ok(direction)
     }
 }
 
@@ -106,7 +128,16 @@ mod tests {
 
     #[test]
     fn offline_routes() {
-        check_routes(Detector::default());
+        let detector = Detector::default();
+        assert!(detector
+            .resolve("hola", Some(Language::English), false)
+            .is_err());
+        assert!(detector.resolve("hello", None, true).is_err());
+        assert_eq!(
+            detector.resolve("¡Hola!", None, false),
+            Ok(("es-en", Some("Hello!".into())))
+        );
+        check_routes(detector);
     }
 
     #[test]

@@ -14,6 +14,19 @@ The desktop client migrated to Rust and ONNX Runtime. These checks were performe
 | Tray | A Rust test created a private D-Bus watcher, verified registration and activation, and checked the four menu entries. This does not establish compatibility with every desktop panel |
 | Renderer | Fixed-font snapshots and the workspace tests passed. The native rendering crates are unchanged from the [previous platform tests](BACKENDS.md) |
 
+### Concurrent loading and short captions
+
+A local harness started a fresh release process for each run, measured wall time through the second ready event (Fluid and both Tiny directions), and timed the first ES → EN result. The same 18-second synthetic ES/EN/FR WAV ran in translation-only mode without an overlay. Each backend ran in the order previous, concurrent, concurrent, previous, previous, concurrent. Values below are medians in milliseconds. The previous binary was built at `247a9ff`.
+
+| Backend | Both ready before | Both ready now | First translation before | First translation now | Whole file before | Whole file now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 3433 | 2385 | 3672 | 2845 | 4097 | 3239 |
+| CPU | 3839 | 2392 | 4260 | 3580 | 5041 | 5113 |
+
+The improvement was concentrated in startup. The CPU file total varied and did not improve in this small sample. File replay runs faster than real time, so these figures cannot predict microphone latency. Running three loaders at once can increase peak memory. The decoder now builds attention histories only for retained, unfinished candidates. The voice activity detector reuses its sample-rate input.
+
+A second 16 kHz replay contained twelve short, separated eSpeak NG utterances. Nine used the dictionary. French and Portuguese stayed original. Fluid heard the Spanish “Adiós” as “I'm yours” and routed it toward Spanish. The phrase list cannot repair that ASR error. On the labelled corpus below, adding the dictionary retained 24 correct ES/EN directions and zero translations among the other 96 recordings with Vulkan.
+
 ### Language decisions
 
 The original whatlang policy and the fastText policy were evaluated on the same two groups of 60 labelled recordings using the native Fluid Vulkan recognizer. Each group contained six files each in English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Czech. One Fluid transcription per file fed the Rust routing policy.

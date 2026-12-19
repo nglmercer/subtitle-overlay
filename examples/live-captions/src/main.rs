@@ -11,6 +11,7 @@ mod form;
 mod graph;
 mod language;
 mod models;
+mod phrases;
 mod speech;
 mod translate;
 #[cfg(feature = "desktop")]
