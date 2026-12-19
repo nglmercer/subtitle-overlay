@@ -1,6 +1,6 @@
 # Live captions
 
-The Rust client links directly to subtitle-overlay. Audio capture uses libpulse, including PipeWire's PulseAudio server. File input accepts 16 kHz mono PCM16 WAV. The model runners use ONNX Runtime on CPU.
+The Rust client links directly to subtitle-overlay. Audio capture uses libpulse, including PipeWire's PulseAudio server. File input accepts 16 kHz mono PCM16 WAV. ONNX Runtime on CPU is the default. The [Vulkan option](../../docs/MODELS.md#optional-vulkan-speech) accelerates speech recognition with a local native Fluid installation.
 
 ## Build
 
@@ -17,14 +17,15 @@ bin=target/release/live-captions
 ```
 
 - `prepare` fetches missing or damaged files after checking their manifest entries. `verify` works offline. Both generate the encoder and decoder graphs locally. Use `--mode original` to prepare just speech.
+- `--speech-device cpu|vulkan` overrides the speech backend for a CLI run. The GTK voice settings persist the selection.
 - `--model tiny|small|base` chooses a pair. Each preset has separate ES → EN and EN → ES weights. `--models PATH` overrides the model root for a CLI invocation.
 - `--mode bilingual|original|translation` determines which text is shown. Even translation-only mode falls back to the transcript on uncertainty, missing models or timeout.
 - `--file` processes audio as quickly as the pipeline permits. `--mic DEVICE` starts recording, including for headless operation. Use Ctrl+C to end CLI capture.
 - `--metrics` outputs IDs and routing decisions. `--print-text` explicitly prints transcripts and translations. `--no-partials` skips provisional inference. `--no-overlay` runs without a display.
-- `--config PATH` selects the profile. GUI changes take effect on save or external file modification. CLI settings are read at startup. Use `preview` to check the native renderer without loading any models.
+- `--config PATH` selects the profile. Valid GUI edits and external changes apply live. Save persists GUI edits. CLI settings are read at startup. Use `preview` to check the native renderer without loading any models.
 
 ## Processing
 
-Silero VAD tracks 32 ms blocks with six blocks of pre-roll and ends an utterance after 13 quiet blocks or 15 seconds. Fluid transcribes on a dedicated worker. Partial requests are skipped under load. The language policy considers earlier reliable partials and checks the final transcript for conflicting five-word windows. A warm translation worker processes final sentences in order. Each direction may fail independently. The display keeps the two newest caption IDs, checks their lifetime on every update and uses the remaining TTL for a translation. Stopping or restarting drops the old event channel.
+Silero VAD tracks 32 ms blocks with six blocks of pre-roll and ends an utterance after 10 quiet blocks (320 ms) or 15 seconds. Fluid transcribes on a dedicated worker. Partial requests are skipped under load and in translation-only mode. With that mode selected a pending translation stays hidden until it succeeds or the worker reports fallback. The language policy considers earlier reliable partials and checks the final transcript for conflicting five-word windows. A warm translation worker processes final sentences in order. Each direction may fail independently. The display keeps the two newest caption IDs, checks their lifetime on every update and uses the remaining TTL for a translation. Stopping or restarting drops the old event channel.
 
 See [model details](../../docs/MODELS.md) and [observed limitations](../../docs/RESULTS.md).

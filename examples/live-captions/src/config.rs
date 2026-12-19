@@ -27,6 +27,7 @@ pub fn path() -> PathBuf {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub mic: String,
+    pub speech_device: String,
     pub mode: String,
     pub model: String,
     pub models: PathBuf,
@@ -72,6 +73,7 @@ impl Default for Config {
             });
         Self {
             mic: "default".into(),
+            speech_device: "cpu".into(),
             mode: "bilingual".into(),
             model: "tiny".into(),
             models,
@@ -121,7 +123,18 @@ impl Config {
         c.validate()?;
         Ok(c)
     }
+    pub fn partial_interval(&self) -> u64 {
+        if self.partials && self.mode != "translation" {
+            self.partial_ms
+        } else {
+            0
+        }
+    }
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            matches!(self.speech_device.as_str(), "vulkan" | "cpu"),
+            "Aceleración de voz no válida"
+        );
         ensure!(
             matches!(self.model.as_str(), "tiny" | "small" | "base"),
             "Modelo no válido"
@@ -225,10 +238,7 @@ impl Config {
     pub fn needs_restart(&self, other: &Self) -> bool {
         self.mic != other.mic
             || self.models != other.models
-            || self.model != other.model
-            || self.mode != other.mode
-            || self.partials != other.partials
-            || self.partial_ms != other.partial_ms
+            || self.speech_device != other.speech_device
     }
 }
 #[cfg(test)]
@@ -247,6 +257,25 @@ mod tests {
         assert!(Config::parse("model='../../foo'").is_err());
         Ok(())
     }
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn live_changes_preserve_capture() {
+        let original = Config::default();
+        let mut new = Config {
+            mode: "translation".into(),
+            model: "small".into(),
+            partial_ms: 640,
+            ttl_ms: 1000,
+            ..original.clone()
+        };
+        assert!(!original.needs_restart(&new));
+        assert_eq!(new.partial_interval(), 0);
+        new.mode = "bilingual".into();
+        assert_eq!(new.partial_interval(), 640);
+        new.mic = "other".into();
+        assert!(original.needs_restart(&new));
+    }
+
     #[test]
     fn unicode() -> Result<()> {
         let c = Config::default().caption("1", "¡Hola!", Some("Hello"), Duration::from_secs(1))?;

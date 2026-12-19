@@ -10,6 +10,12 @@ struct Row {
     text: String,
     translation: Option<String>,
     since: Instant,
+    pending: bool,
+}
+impl Row {
+    fn visible(&self, cfg: &Config) -> bool {
+        cfg.mode != "translation" || !self.pending
+    }
 }
 #[derive(Default)]
 pub struct Display {
@@ -28,20 +34,21 @@ impl Display {
             let next = cfg.overlay()?;
             self.overlay = Some(next);
         } else if let Some(overlay) = &self.overlay {
-            overlay.set_style(cfg.style()?)?;
             overlay.set_target(if cfg.monitor == "all" {
                 subtitle_overlay::OutputTarget::All
             } else {
                 subtitle_overlay::OutputTarget::Name(cfg.monitor.clone())
             })?;
+            overlay.set_style(cfg.style()?)?;
         }
         self.paint(cfg)
     }
     #[cfg(feature = "desktop")]
     pub fn latest(&self, cfg: &Config) -> Option<(&str, Option<&str>)> {
         self.rows
-            .back()
-            .filter(|r| r.since.elapsed() < Duration::from_millis(cfg.ttl_ms))
+            .iter()
+            .rev()
+            .find(|r| r.visible(cfg) && r.since.elapsed() < Duration::from_millis(cfg.ttl_ms))
             .map(|row| (row.text.as_str(), row.translation.as_deref()))
     }
     pub fn preview(&mut self, cfg: &Config) -> Result<()> {
@@ -49,6 +56,7 @@ impl Display {
         self.rows.clear();
         self.rows.push_back(Row {
             key: 0,
+            pending: false,
             text: "Buenos días a todos.".into(),
             translation: Some("Good morning, everyone.".into()),
             since: Instant::now(),
@@ -57,10 +65,11 @@ impl Display {
     }
     pub fn update(&mut self, cfg: &Config, event: &Event) -> Result<()> {
         match event {
-            Event::Original(key, text, _, _) => {
+            Event::Original(key, text, done, route) => {
                 self.rows.retain(|row| row.key != *key);
                 self.rows.push_back(Row {
                     key: *key,
+                    pending: !done || route.is_some(),
                     text: text.clone(),
                     translation: None,
                     since: Instant::now(),
@@ -75,6 +84,12 @@ impl Display {
             Event::Translated(key, text) => {
                 if let Some(row) = self.rows.iter_mut().find(|r| r.key == *key) {
                     row.translation = Some(text.clone());
+                    row.pending = false;
+                }
+            }
+            Event::Fallback(key) => {
+                if let Some(row) = self.rows.iter_mut().find(|r| r.key == *key) {
+                    row.pending = false;
                 }
             }
             _ => return Ok(()),
@@ -91,6 +106,10 @@ impl Display {
         self.rows.retain(|r| r.since.elapsed() < duration);
         if let Some(overlay) = &self.overlay {
             for row in &self.rows {
+                if !row.visible(cfg) {
+                    overlay.remove(&row.key.to_string())?;
+                    continue;
+                }
                 let ttl = duration.saturating_sub(row.since.elapsed());
                 if !ttl.is_zero() {
                     overlay.upsert(cfg.caption(
@@ -108,6 +127,29 @@ impl Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn translation_only_does_not_flash_source() -> Result<()> {
+        let mut d = Display::default();
+        let mut cfg = Config {
+            mode: "translation".into(),
+            ..Config::default()
+        };
+        d.update(&cfg, &Event::Original(1, "hola".into(), false, None))?;
+        assert!(!d.rows[0].visible(&cfg));
+        d.update(
+            &cfg,
+            &Event::Original(1, "hola".into(), true, Some("es-en")),
+        )?;
+        assert!(!d.rows[0].visible(&cfg));
+        cfg.mode = "bilingual".into();
+        assert!(d.rows[0].visible(&cfg));
+        cfg.mode = "translation".into();
+        d.update(&cfg, &Event::Fallback(1))?;
+        assert!(d.rows[0].visible(&cfg));
+        d.update(&cfg, &Event::Original(2, "bonjour".into(), true, None))?;
+        assert!(d.rows[1].visible(&cfg));
+        Ok(())
+    }
     #[test]
     fn stale_reply() -> Result<()> {
         let mut d = Display::default();

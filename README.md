@@ -40,6 +40,8 @@ target/release/live-captions install
 target/release/live-captions gui
 ```
 
+The default speech backend is CPU. On Linux with an existing Fluid GGUF and parakeet.cpp Vulkan installation, select **Voz → Aceleración de voz → Vulkan · respaldo en CPU**. The [setup guide](docs/MODELS.md#optional-vulkan-speech) explains prerequisites and fallback. Translation and voice activity detection still run through ONNX Runtime.
+
 **Vista previa** displays sample text without starting audio. **Preparar modelos** verifies or downloads Fluid Speech Pro, Silero VAD and the selected translation pair. **Guardar** writes the shared TOML profile. External edits reload in the desktop app. **Iniciar micrófono** starts capture explicitly.
 
 See the [CLI and offline usage](examples/live-captions/README.md) and [example TOML](examples/live-captions/config.example.toml). The app uses GTK4 via gtk-rs, StatusNotifierItem via ksni and ONNX Runtime via ort. No separate speech service or interpreter is needed.

@@ -9,18 +9,101 @@ The desktop client migrated to Rust and ONNX Runtime. These checks were performe
 | Model inventory | All six original translation weight files matched their published SHA-256 values. Tiny, Small and Base passed offline verification. A partial cache fetched the missing vocabulary and configuration, then verified offline |
 | Inference | Fluid Speech Pro INT8 and Silero VAD ran through ort. The six exported Marian FP32 pairs of encoder and decoder graphs loaded and returned text in the expected destination language for an illustrative sentence each. The outputs differed across models. Translation fidelity requires a larger review |
 | Speech replay | A synthetic 16 kHz WAV with three separated utterances produced Spanish → English, English → Spanish and French original. Decoding the three languages as one uninterrupted clip had distorted the French portion |
-| Desktop | GTK settings, Ctrl+S, Alt+P, a changed model and a changed foreground color passed on private Xvfb with xcompmgr and on headless Sway. On X11 an invalid external edit kept the previous valid values |
-| Audio | A private PulseAudio null sink supplied synthetic speech to the X11 client through its microphone interface. The screen showed bilingual text, model timings and a live font-size change. Stop released the capture source. No physical microphone was opened for these checks |
+| Desktop | GTK settings, Ctrl+S, Alt+P, a changed model and a changed foreground color passed on private Xvfb with xcompmgr and on headless Sway. On X11 a mode change updated the sample before saving, Ctrl+S persisted it and an invalid external edit kept the previous valid values |
+| Audio | A private PulseAudio null sink supplied synthetic speech to the X11 client through its microphone interface. Changing Tiny to Small, mode, interval and font size kept the same PulseAudio source-output ID. Stop released the capture source. No physical microphone was opened for these checks |
 | Tray | A Rust test created a private D-Bus watcher, verified registration and activation, and checked the four menu entries. This does not establish compatibility with every desktop panel |
 | Renderer | Fixed-font snapshots and the workspace tests passed. The native rendering crates are unchanged from the [previous platform tests](BACKENDS.md) |
 
 ### Language decisions
 
-A separate test played 60 labelled files from the earlier Fluid evaluation set, six each in English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Czech. It ran one Fluid transcription per file and then the Rust routing policy. Eight of the twelve English and Spanish files selected the correct translation direction, four were withheld and none of the 48 files in the other languages triggered a translation. The acceptance rate on target-language files was 66.7%. This check used file-level decisions without partial history, microphone capture, VAD segmentation or translation quality scoring.
+With both Fluid graphs accelerated, two groups of 60 labelled recordings produced the following routing results. Each group contained six files each in English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Czech. One Fluid transcription per file fed the Rust routing policy.
 
-### Performance limits
+| Group | Correct ES/EN direction | ES/EN held back | Other languages translated |
+| --- | ---: | ---: | ---: |
+| Samples | 6/12 | 6 | 0/48 |
+| Holdout | 8/12 | 4 | 0/48 |
+| Combined | 14/24 | 10 | 0/96 |
 
-Single-pass tests of three synthetic phrases with partials and translation disabled measured the following elapsed inference times in milliseconds. Other applications may have been active.
+Coverage was 58.3% on target languages. The conservative language gate still misses valid translations, especially in English. These are file-level decisions without partial history, real-time VAD segmentation, microphone capture or translation quality scoring. Zero false positives in this sample does not guarantee the same behavior on new speech.
+
+### Translation engines
+
+The [original client](https://github.com/nglmercer/subtitle-overlay/tree/9f40066/examples/live-captions) used CTranslate2. For this comparison a local Rust harness called native CTranslate2 4.9.4 through ct2rs-sys 0.12 with the original INT8 artifacts. The application uses ONNX Runtime 1.32.0 with FP32 weights. Quantization, decoding and runtime all differ. This comparison represents those deployments. CTranslate2 is only a benchmark reference.
+
+Each engine ran separately on CPU. For each model and direction the test warmed three fixed sentences, then timed three passes in order, one sentence per call. Each cell below is the median of nine calls in milliseconds, including SentencePiece encoding and decoding. Both used two CPU threads, beam width two, a 128-token limit, blocked repeated trigrams, source EOS and the same Base prefixes. Audio, rendering, graph initialization and loading are excluded. The baseline used the translator at `a4b1eb0`. The updated graphs batch both beams and cache attention projections.
+
+| Model and direction | CTranslate2 INT8 | ONNX before | ONNX cached |
+| --- | ---: | ---: | ---: |
+| Tiny ES → EN | 137 | 279 | 136 |
+| Tiny EN → ES | 139 | 315 | 140 |
+| Small ES → EN | 144 | 350 | 176 |
+| Small EN → ES | 144 | 362 | 179 |
+| Base ES → EN | 370 | 958 | 451 |
+| Base EN → ES | 317 | 1036 | 433 |
+
+<details>
+<summary>Individual warm translation times in milliseconds</summary>
+
+Each row follows the sentence order in the Rust benchmark, repeated three times.
+
+| Implementation | Model and direction | Times |
+| --- | --- | --- |
+| CTranslate2 | tiny es-en | 214, 147, 137, 231, 115, 106, 170, 112, 116 |
+| CTranslate2 | tiny en-es | 176, 185, 139, 154, 117, 105, 150, 109, 108 |
+| CTranslate2 | small es-en | 231, 162, 123, 205, 133, 117, 218, 144, 121 |
+| CTranslate2 | small en-es | 162, 144, 144, 173, 138, 128, 156, 129, 150 |
+| CTranslate2 | base es-en | 448, 425, 370, 502, 322, 279, 436, 325, 282 |
+| CTranslate2 | base en-es | 327, 296, 278, 329, 298, 317, 395, 618, 313 |
+| ONNX before | tiny es-en | 503, 279, 196, 490, 272, 197, 499, 279, 217 |
+| ONNX before | tiny en-es | 467, 303, 315, 446, 321, 292, 485, 299, 275 |
+| ONNX before | small es-en | 631, 350, 264, 627, 344, 270, 687, 379, 263 |
+| ONNX before | small en-es | 402, 354, 291, 396, 362, 295, 410, 366, 304 |
+| ONNX before | base es-en | 1564, 1020, 958, 1586, 927, 865, 1550, 948, 884 |
+| ONNX before | base en-es | 1108, 1036, 858, 1088, 1033, 796, 1124, 1207, 853 |
+| ONNX cached | tiny es-en | 231, 133, 109, 224, 136, 103, 220, 137, 99 |
+| ONNX cached | tiny en-es | 189, 141, 134, 193, 135, 135, 194, 140, 135 |
+| ONNX cached | small es-en | 268, 176, 144, 296, 190, 156, 274, 171, 146 |
+| ONNX cached | small en-es | 199, 179, 161, 187, 193, 165, 186, 178, 154 |
+| ONNX cached | base es-en | 659, 451, 384, 626, 515, 432, 595, 416, 381 |
+| ONNX cached | base en-es | 437, 433, 375, 435, 428, 374, 434, 440, 378 |
+
+</details>
+
+The 1 ms gaps for Tiny are below the observed run-to-run variation. CTranslate2 had lower medians on Small and Base. The updated ONNX application opened one direction in 707/766 ms for Tiny, 724/692 ms for Small and 2131/2113 ms for Base (ES → EN first). The corresponding CTranslate2 opens took 199/186, 181/180 and 424/400 ms. These were single observations with uncontrolled filesystem cache. The ONNX open included verification and graph generation or refresh. The CTranslate2 harness opened prepared models without rechecking hashes.
+
+The updated and baseline ONNX outputs matched on all 18 model/sentence combinations. CTranslate2 and ONNX agreed on 14 of 18, including all six Tiny cases. For “I didn't catch the last part. Could you repeat it?”, Small returned “No entendí la última parte. ¿Podrías repetirla?” with CTranslate2 and “No me di cuenta de la última parte. ¿Podrías repetirla?” with ONNX. The former more directly describes a comprehension problem. The examples are too small for a general translation-quality ranking.
+
+### Speech latency
+
+The Rust benchmark reads a 4.783 s synthetic Spanish clip once, warms the loaded model and times five transcriptions on CPU. Fluid used six encoder threads and one joint thread. The new path requests INT8 arithmetic for both graphs while reusing the original quantized weights. The two runs below used the same executable and changed only `FLUID_REFERENCE`. No capture, VAD, display or translation time is included.
+
+| Graphs | Median | Sorted samples in ms |
+| --- | ---: | --- |
+| Reference | 2650 ms | 2416, 2525, 2650, 2985, 3044 |
+| Accelerated | 767 ms | 753, 762, 767, 831, 1007 |
+
+Compilers and other applications were active on this machine. A separate early reference run measured 1612 ms, and the accelerated path reached 1487 ms during concurrent evaluation. The measurements show variation under load and cannot establish a fixed speedup or microphone-to-display latency. The live endpoint now waits for 320 ms of quiet instead of 416 ms. Shorter pauses may split a sentence.
+
+### Vulkan and CPU fallback
+
+On the AMD BC-250 with Mesa RADV GFX1013, the installed ONNX Runtime exposed only the CPU provider. A Rust probe calling the same parakeet.cpp ABI 11 and Fluid Q8_0 GGUF checkpoint on both devices measured 741 ms on CPU and 119 ms on Vulkan0 (median of five warm calls, 4.783 s Spanish clip). The transcripts matched. Device selection was verified from the backend response. This comparison isolates the device within the GGUF implementation.
+
+The integrated test alternated Vulkan and CPU for three runs each. It processed an 18.005 s ES/EN/FR file as fast as possible with Tiny, no partials and no overlay. The VAD and translator used ONNX Runtime in both cases. Here the CPU recognizer uses ONNX and the GPU recognizer uses GGUF, so these results include differences in model representation and runtime. All three transcripts and both translations agreed on the sample.
+
+| Recognition backend | Median ASR per phrase, 9 observations | Median total file time, 3 runs |
+| --- | ---: | ---: |
+| CPU ONNX | 917 ms | 5604 ms |
+| Vulkan GGUF | 208 ms | 5097 ms |
+
+A separate file-level check called the native Vulkan recognizer directly on the 120 recordings described above, including files longer than the live segment cap. It used the same Rust routing policy and reproduced the CPU totals in both groups, with no incorrect directions. This is a routing comparison only. It does not establish text equivalence across the corpus.
+
+The file totals include process startup, model preparation and translation. They do not measure latency after live speech ends. In an earlier five-run CPU-only comparison of the application builds, median ASR fell from 2111 to 894 ms per phrase and total file time fell from 7940 to 5743 ms. Other system workloads varied between runs.
+
+A second test pointed the worker to a missing installation and verified CPU recognition. Terminating only the worker after Vulkan readiness also triggered CPU retry. The first retried phrase took 4070 ms including CPU startup. Both expected translations arrived and French stayed original.
+
+### Historical thread sweep
+
+Before acceleration, single-pass tests of three synthetic phrases with partials and translation disabled measured the following elapsed inference times in milliseconds. Other applications may have been active.
 
 | Encoder threads | Spanish | English | French |
 | ---: | ---: | ---: | ---: |
@@ -29,7 +112,7 @@ Single-pass tests of three synthetic phrases with partials and translation disab
 | 4 | 2456 | 2304 | 2087 |
 | 6 | 2122 | 2234 | 2011 |
 
-The default caps the encoder at six threads. These three measurements per setting exclude capture, segmentation, translation and rendering. They are insufficient for p95 reporting. CPU recognition still exceeds the provisional latency target. Frequent partial decoding increases work. Disable advances on slower machines. The client has no simultaneous-speaker separation.
+The default caps the encoder at six threads. These three measurements per setting exclude capture, segmentation, translation and rendering. They are insufficient for p95 reporting. The full pipeline needs a new p95 latency measurement. Frequent partial decoding increases work. Disable advances on slower machines. The client has no simultaneous-speaker separation.
 
 ## Reproduce
 
@@ -42,10 +125,19 @@ target/release/live-captions verify --model tiny
 target/release/live-captions --file fixture.wav --metrics --no-overlay
 ```
 
-To assert both engines report progress, both target languages translate and the last utterance stays original, supply a mono 16 kHz WAV containing a clear sentence each in Spanish, English and French, in that order, separated by silence. Use an absolute path.
+To assert both engines report progress, both target languages translate and the last utterance stays original, supply a mono 16 kHz WAV containing a clear sentence each in Spanish, English and French, in that order, separated by silence. Use an absolute path. The full set of three checks requires the optional Vulkan installation. For the CPU replay alone append `--exact replay`.
 
 ```sh
-CAPTIONS_WAV=/path/to/fixture.wav cargo test --release --locked -p live-captions --test replay -- --ignored
+CAPTIONS_WAV=/path/to/fixture.wav cargo test --release --locked -p live-captions --test replay -- --ignored --test-threads=1
+```
+
+The [Rust benchmarks](https://github.com/nglmercer/subtitle-overlay/blob/main/examples/live-captions/src/bench.rs) use fixed translation prompts and discard transcribed text. Prepare all three presets before running the translation matrix. Use the same single-utterance mono PCM16 WAV for both speech runs.
+
+```sh
+cargo test --release --locked -p live-captions --bin live-captions bench::translation_matrix -- --ignored --nocapture
+export CAPTIONS_WAV=/path/to/spanish-16k.wav
+FLUID_REFERENCE=1 cargo test --release --locked -p live-captions --bin live-captions bench::benchmark -- --ignored --nocapture
+cargo test --release --locked -p live-captions --bin live-captions bench::benchmark -- --ignored --nocapture
 ```
 
 For the optional language test, use a private folder containing a JSON array in `manifest.json` with relative WAV paths under `file` and ISO language codes under `lang`. Include at least one target language. Models and audio are external.

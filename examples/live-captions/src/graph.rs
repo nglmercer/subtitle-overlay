@@ -130,7 +130,7 @@ pub struct Config {
     pub decoder_start_token_id: i64,
     pub eos_token_id: i64,
     encoder_layers: usize,
-    decoder_layers: usize,
+    pub decoder_layers: usize,
     encoder_attention_heads: i64,
     decoder_attention_heads: i64,
     activation_function: String,
@@ -206,18 +206,69 @@ impl Graph {
         let x = self.op("Reshape", &[&x, "heads"]);
         self.perm(&x, axes)
     }
-    fn attention(&mut self, x: &str, context: &str, p: &str, causal: bool) -> String {
+    fn attention(&mut self, x: &str, p: &str) -> String {
         let q = self.heads(x, &format!("{p}.q_proj"), &[1, 0, 2]);
         let q = self.op("Mul", &[&q, "scale"]);
-        let k = self.heads(context, &format!("{p}.k_proj"), &[1, 2, 0]);
-        let v = self.heads(context, &format!("{p}.v_proj"), &[1, 0, 2]);
-        let mut scores = self.op("MatMul", &[&q, &k]);
-        if causal {
-            scores = self.op("Add", &[&scores, "mask"]);
-        }
+        let k = self.heads(x, &format!("{p}.k_proj"), &[1, 2, 0]);
+        let v = self.heads(x, &format!("{p}.v_proj"), &[1, 0, 2]);
+        let scores = self.op("MatMul", &[&q, &k]);
         let probs = self.op("Softmax", &[&scores]);
         let y = self.op("MatMul", &[&probs, &v]);
         let y = self.perm(&y, &[1, 0, 2]);
+        let y = self.op("Reshape", &[&y, "merged"]);
+        let y = self.linear(&y, &format!("{p}.out_proj"));
+        self.residual(x, &y, &format!("{p}_layer_norm"))
+    }
+    fn concat(&mut self, values: &[String], axis: i64) -> String {
+        let value = self.op(
+            "Concat",
+            &values.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        self.attr("axis", axis);
+        value
+    }
+    // The encoder supplies cross-attention keys and values once per sentence.
+    // For each active beam, attend to the cached prefix and exactly one new token.
+    fn step(
+        &mut self,
+        x: &str,
+        p: &str,
+        layer: usize,
+        mut present: Option<&mut Vec<String>>,
+    ) -> String {
+        let q = self.linear(x, &format!("{p}.q_proj"));
+        let q = self.op("Reshape", &[&q, "query"]);
+        let q = self.op("Mul", &[&q, "scale"]);
+        let mut kv = Vec::new();
+        for (idx, letter) in ["k", "v"].iter().enumerate() {
+            let slot = format!("slot{}", layer * 2 + idx);
+            let matrix = if let Some(ref mut cache) = present {
+                let prev = self.op("Gather", &["past", &slot]);
+                self.attr("axis", 2);
+                let projection = self.linear(x, &format!("{p}.{letter}_proj"));
+                let current = self.op("Reshape", &[&projection, "single"]);
+                cache.push(projection);
+                let history = self.concat(&[prev, current], 1);
+                let heads = self.op("Reshape", &[&history, "history"]);
+                self.perm(
+                    &heads,
+                    if idx == 0 {
+                        &[0, 2, 3, 1]
+                    } else {
+                        &[0, 2, 1, 3]
+                    },
+                )
+            } else {
+                let memory = self.op("Gather", &["memory", &slot]);
+                self.attr("axis", 1);
+                let heads = self.op("Reshape", &[&memory, "heads"]);
+                self.perm(&heads, if idx == 0 { &[1, 2, 0] } else { &[1, 0, 2] })
+            };
+            kv.push(matrix);
+        }
+        let scores = self.op("MatMul", &[&q, &kv[0]]);
+        let probs = self.op("Softmax", &[&scores]);
+        let y = self.op("MatMul", &[&probs, &kv[1]]);
         let y = self.op("Reshape", &[&y, "merged"]);
         let y = self.linear(&y, &format!("{p}.out_proj"));
         self.residual(x, &y, &format!("{p}_layer_norm"))
@@ -234,9 +285,19 @@ impl Graph {
         self.scalar("scale", 1. / ((d / heads) as f32).sqrt());
         self.scalar("embedding", (d as f32).sqrt());
         self.inputs = vec![port("ids", 7, &[-1]), port("positions", 1, &[-1, d])];
+        let slots = 2 * c.decoder_layers as i64;
+        let mut present = Vec::new();
         if decode {
-            self.inputs
-                .extend([port("memory", 1, &[-1, d]), port("mask", 1, &[-1, -1])]);
+            self.inputs.extend([
+                port("memory", 1, &[-1, slots, d]),
+                port("past", 1, &[-1, -1, slots, d]),
+            ]);
+            self.shape("query", &[-1, heads, 1, d / heads]);
+            self.shape("single", &[-1, 1, 1, d]);
+            self.shape("history", &[0, -1, heads, d / heads]);
+            for slot in 0..slots {
+                self.shape(&format!("slot{slot}"), &[slot]);
+            }
         }
         let shared = "model.shared.weight";
         let x = self.op("Gather", &[shared, "ids"]);
@@ -248,9 +309,11 @@ impl Graph {
             c.encoder_layers
         } {
             let p = format!("model.{}.layers.{i}", self.name);
-            x = self.attention(&x, &x, &format!("{p}.self_attn"), decode);
             if decode {
-                x = self.attention(&x, "memory", &format!("{p}.encoder_attn"), false);
+                x = self.step(&x, &format!("{p}.self_attn"), i, Some(&mut present));
+                x = self.step(&x, &format!("{p}.encoder_attn"), i, None);
+            } else {
+                x = self.attention(&x, &format!("{p}.self_attn"));
             }
             let y = self.linear(&x, &format!("{p}.fc1"));
             let y = if c.activation_function == "relu" {
@@ -263,13 +326,21 @@ impl Graph {
             x = self.residual(&x, &y, &format!("{p}.final_layer_norm"));
         }
         if decode {
-            self.shape("last", &[-1]);
-            x = self.op("Gather", &[&x, "last"]);
             x = self.op("Gemm", &[&x, shared, "final_logits_bias"]);
             self.attr("transB", 1);
+            self.outputs.push(port(&x, 1, &[-1, c.vocab_size]));
+        } else {
+            for i in 0..c.decoder_layers {
+                for proj in ["k", "v"] {
+                    present.push(self.linear(
+                        &x,
+                        &format!("model.decoder.layers.{i}.encoder_attn.{proj}_proj"),
+                    ));
+                }
+            }
         }
-        let size = if decode { [1, c.vocab_size] } else { [-1, d] };
-        self.outputs.push(port(&x, 1, &size));
+        let cache = self.concat(&present, 1);
+        self.outputs.push(port(&cache, 1, &[-1, slots * d]));
         Model {
             ir: 8,
             graph: self,
@@ -305,7 +376,14 @@ pub fn export(dir: &Path) -> Result<()> {
             ..Default::default()
         };
         for (key, v) in &data {
-            if !key.starts_with(&format!("model.{name}."))
+            let cross =
+                key.contains(".encoder_attn.k_proj.") || key.contains(".encoder_attn.v_proj.");
+            let owned = if cross {
+                name == "encoder"
+            } else {
+                key.starts_with(&format!("model.{name}."))
+            };
+            if !owned
                 && key != "model.shared.weight"
                 && !(name == "decoder" && key == "final_logits_bias")
             {
@@ -354,4 +432,73 @@ pub fn export(dir: &Path) -> Result<()> {
         temp.persist(output).context("saving ONNX graph")?;
     }
     Ok(())
+}
+
+// Preserve every field outside the selected length-delimited ONNX messages.
+// In particular, decoding a Fluid graph as our small Marian Graph would lose
+// constants, custom domains, metadata and symbolic dimensions.
+fn rewrite(
+    mut bytes: &[u8],
+    field: u32,
+    mut map: impl FnMut(&[u8]) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    use prost::encoding::{
+        decode_key, decode_varint, encode_key, encode_varint, skip_field, WireType,
+    };
+    let mut out = Vec::with_capacity(bytes.len());
+    while !bytes.is_empty() {
+        let before = bytes;
+        let (tag, wire) = decode_key(&mut bytes)?;
+        if tag == field && wire == WireType::LengthDelimited {
+            let n = usize::try_from(decode_varint(&mut bytes)?)?;
+            let (chunk, rest) = bytes
+                .split_at_checked(n)
+                .context("invalid ONNX field length")?;
+            bytes = rest;
+            let next = map(chunk)?;
+            encode_key(tag, wire, &mut out);
+            encode_varint(next.len() as u64, &mut out);
+            out.extend(next);
+        } else {
+            skip_field(wire, tag, &mut bytes, Default::default())?;
+            out.extend_from_slice(&before[..before.len() - bytes.len()]);
+        }
+    }
+    Ok(out)
+}
+
+/// Request MLAS INT8 arithmetic on the pinned Fluid MatMulNBits operators.
+/// Other nodes and the external weight data remain byte-for-byte unchanged.
+pub fn fast_speech(model: &[u8], expected: usize) -> Result<Vec<u8>> {
+    #[derive(Message)]
+    struct Op {
+        #[prost(string, tag = "4")]
+        name: String,
+        #[prost(string, tag = "7")]
+        domain: String,
+    }
+    let extra = Node {
+        attrs: vec![Attr {
+            name: "accuracy_level".into(),
+            kind: 2,
+            value: Some(4),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let mut changed = 0;
+    let data = rewrite(model, 7, |graph| {
+        rewrite(graph, 1, |node| {
+            let op = Op::decode(node)?;
+            let mut data = node.to_vec();
+            if op.domain == "com.microsoft" && op.name == "MatMulNBits" {
+                data.extend_from_slice(&extra);
+                changed += 1;
+            }
+            Ok(data)
+        })
+    })?;
+    ensure!(changed == expected, "unexpected Fluid graph");
+    Ok(data)
 }

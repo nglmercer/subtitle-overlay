@@ -5,6 +5,7 @@ Original library, client, test, packaging and extension code uses the [MIT licen
 | Component | Source and notice |
 | --- | --- |
 | Fluid Speech Pro by FluidVoice | [Official ONNX model](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx), CC BY 4.0 |
+| Optional Vulkan speech | [Fluid Speech Pro GGUF](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-gguf) and [parakeet.cpp](https://github.com/mudler/parakeet.cpp) with ggml, installed separately |
 | Silero VAD | [Upstream](https://github.com/snakers4/silero-vad), MIT |
 | Tiny and Small v3 | [Model references](docs/MODELS.md), Apache-2.0 as reported by the model cards |
 | Base v3 | [Model references](docs/MODELS.md), CC BY 4.0 as reported by the model cards |

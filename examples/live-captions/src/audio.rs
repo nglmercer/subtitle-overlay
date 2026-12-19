@@ -65,7 +65,7 @@ impl Endpoint {
         } else {
             self.quiet = 0
         }
-        if self.quiet >= 13 || self.pcm.len() >= 16000 * 15 {
+        if self.quiet >= 10 || self.pcm.len() >= 16000 * 15 {
             let segment = Segment {
                 pcm: std::mem::take(&mut self.pcm),
                 complete: true,
@@ -99,7 +99,13 @@ fn microphone(cfg: &Config) -> Result<Simple> {
         "Voz",
         &spec,
         None,
-        None,
+        Some(&libpulse_binding::def::BufferAttr {
+            fragsize: (FRAME * 2) as u32,
+            maxlength: u32::MAX,
+            tlength: u32::MAX,
+            prebuf: u32::MAX,
+            minreq: u32::MAX,
+        }),
     )
     .map_err(|e| anyhow::anyhow!("Micrófono no disponible: {e}"))
 }
@@ -107,6 +113,7 @@ pub fn capture(
     env: &Environment,
     cfg: &Config,
     file: Option<&Path>,
+    interval: &std::sync::atomic::AtomicU64,
     running: impl Fn() -> bool,
     mut emit: impl FnMut(Segment) -> bool,
     mut state: impl FnMut(&str),
@@ -119,8 +126,9 @@ pub fn capture(
     let mut endpoint = Endpoint::default();
     let mut process = |samples: &[f32]| -> Result<bool> {
         let probability = vad.probability(samples)?;
+        let ms = interval.load(std::sync::atomic::Ordering::Acquire);
         Ok(endpoint
-            .push(samples, probability, cfg.partials.then_some(cfg.partial_ms))
+            .push(samples, probability, (ms > 0).then_some(ms))
             .is_none_or(&mut emit))
     };
     let mut samples = [0.; FRAME];
@@ -253,7 +261,7 @@ mod tests {
         }
         assert!(v.pcm.len() <= 6 * FRAME);
         assert!(v.push(&frame, 0.8, Some(200)).is_some());
-        for _ in 0..12 {
+        for _ in 0..9 {
             assert!(v.push(&frame, 0., None).is_none());
         }
         assert!(v.push(&frame, 0., None).unwrap().complete);

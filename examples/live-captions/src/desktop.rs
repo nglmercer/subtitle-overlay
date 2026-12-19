@@ -113,17 +113,24 @@ impl State {
     fn apply(&mut self, cfg: Config) -> Result<()> {
         let active = self.session.is_some();
         if active {
-            self.screen.apply(&cfg, cfg.backend != self.cfg.backend)?;
             if self.cfg.needs_restart(&cfg) {
+                crate::models::available(&cfg.models)?;
+
                 let next = Display::new(&cfg)?;
                 self.session = None;
                 self.screen = next;
                 self.session = Some(Session::start(cfg.clone(), None));
+            } else {
+                self.screen.apply(&cfg, cfg.backend != self.cfg.backend)?;
+                if let Some(session) = &self.session {
+                    session.update(&cfg);
+                }
             }
         }
         if !active && self.screen.latest(&self.cfg).is_some() {
-            self.screen.preview(&cfg)?;
+            self.screen.apply(&cfg, cfg.backend != self.cfg.backend)?;
         }
+        self.form.partial_controls(&cfg);
         self.cfg = cfg;
         self.status.set_text(if active {
             "Cambios aplicados · micrófono activo"
@@ -141,9 +148,17 @@ impl State {
         if !force && raw == self.previous {
             return Ok(());
         }
+        let next = match Config::parse(&raw) {
+            Ok(c) => c,
+            Err(e) => {
+                self.previous = raw;
+                return Err(e);
+            }
+        };
+        if self.cfg != next {
+            self.apply(next)?;
+        }
         self.previous = raw;
-        let next = Config::parse(&self.previous)?;
-        self.apply(next)?;
         self.form.load(&self.cfg);
         Ok(())
     }
@@ -161,9 +176,12 @@ impl State {
             Action::Open => window.present(),
             Action::Save => {
                 let cfg = self.form.read()?;
-                cfg.save(&self.path)?;
-                self.previous = fs::read_to_string(&self.path)?;
-                self.apply(cfg)?;
+                if self.cfg != cfg {
+                    self.apply(cfg)?;
+                }
+                self.cfg.save(&self.path)?;
+                self.previous = toml::to_string_pretty(&self.cfg)?;
+                self.form.reset();
                 self.status.set_text(if self.session.is_some() {
                     "Guardado · micrófono activo"
                 } else {
@@ -174,6 +192,7 @@ impl State {
                 if self.path.exists() {
                     self.reload(true)?
                 } else {
+                    self.apply(Config::default())?;
                     self.form.load(&self.cfg);
                 }
             }
@@ -182,7 +201,9 @@ impl State {
                 ensure!(self.downloads.is_none(), "Espera a que termine la descarga");
                 let cfg = self.form.read()?;
                 self.screen = Display::new(&cfg)?;
+                self.form.reset();
                 self.session = Some(Session::start(cfg.clone(), None));
+                self.form.partial_controls(&cfg);
                 self.cfg = cfg;
                 self.start.set_label("Detener micrófono");
                 self.start.add_css_class("destructive-action");
@@ -227,6 +248,15 @@ impl State {
         }
         Ok(())
     }
+    fn edit(&mut self) -> Result<()> {
+        let next = self.form.read()?;
+        if next != self.cfg {
+            self.apply(next)?;
+            self.status
+                .set_text("Cambios en vivo · pulsa Guardar para conservarlos");
+        }
+        Ok(())
+    }
     fn sample(&self) {
         let (original, translation) = if self.session.is_some() {
             self.screen
@@ -250,11 +280,35 @@ impl State {
         } else {
             second.unwrap_or_default()
         };
-        if self.original.text() != first {
-            self.original.set_text(first);
-        }
-        if self.translated.text() != text {
-            self.translated.set_text(text);
+        let source_color = if self.cfg.mode == "translation" && second.is_some() {
+            &self.cfg.translation_color
+        } else {
+            &self.cfg.foreground
+        };
+        let size = (self.cfg.font_size * 0.60).clamp(12., 28.);
+        for (label, line, color, px) in [
+            (&self.original, first, source_color, size),
+            (
+                &self.translated,
+                text,
+                &self.cfg.translation_color,
+                size * 0.9,
+            ),
+        ] {
+            let markup = format!(
+                r#"<span foreground="{}" size="{}" font_family="{}">{}</span>"#,
+                color,
+                (px * 768.) as i32,
+                glib::markup_escape_text(if self.cfg.family.is_empty() {
+                    "Sans"
+                } else {
+                    &self.cfg.family
+                }),
+                glib::markup_escape_text(line)
+            );
+            if label.label() != markup {
+                label.set_markup(&markup);
+            }
         }
     }
     fn poll(&mut self) -> Result<()> {
@@ -279,6 +333,9 @@ impl State {
             match event {
                 Event::Progress(voice, s, p) => {
                     self.meters[usize::from(!voice)].set(&s, p);
+                    if voice && s.starts_with("Vulkan falló") {
+                        self.status.set_text(&s);
+                    }
                     if voice && s == "Escuchando" {
                         self.status
                             .set_text("Micrófono activo · procesamiento local")
@@ -318,7 +375,7 @@ fn window(app: &gtk::Application, path: PathBuf) {
         .application(app)
         .title("Subtítulos en vivo")
         .default_width(650)
-        .default_height(660)
+        .default_height(710)
         .build();
     let style = gtk::CssProvider::new();
     style.load_from_data(include_str!("desktop.css"));
@@ -463,7 +520,7 @@ fn window(app: &gtk::Application, path: PathBuf) {
     state.sample();
     window.present();
     let mut tick = 0;
-    glib::timeout_add_local(Duration::from_millis(80), move || {
+    glib::timeout_add_local(Duration::from_millis(40), move || {
         if window.application().is_none() {
             return glib::ControlFlow::Break;
         }
@@ -488,6 +545,11 @@ fn window(app: &gtk::Application, path: PathBuf) {
                 window.present();
             }
         }
+        if state.form.pending() {
+            if let Err(e) = state.edit() {
+                state.status.set_text(&format!("Revisa el ajuste · {e:#}"));
+            }
+        }
         if let Err(e) = state.poll() {
             state.status.set_text(&format!("{e:#}"));
         }
@@ -498,6 +560,11 @@ fn window(app: &gtk::Application, path: PathBuf) {
 pub fn launch(path: PathBuf) -> Result<()> {
     let app = gtk::Application::builder()
         .application_id("io.github.nglmercer.SubtitleOverlay")
+        .flags(if path != crate::config::path() {
+            gtk::gio::ApplicationFlags::NON_UNIQUE
+        } else {
+            gtk::gio::ApplicationFlags::empty()
+        })
         .build();
     app.connect_activate(move |app| {
         if let Some(w) = app.windows().first() {

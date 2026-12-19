@@ -1,6 +1,6 @@
 # Local inference and model files
 
-The application runs the recognition, voice activity and translation networks through `ort` on CPU. Build prerequisites and the UI are described in [the project README](../README.md). The native ONNX Runtime library is loaded dynamically. The tested x86-64 host used version 1.32.0 with the bindings' API 28 feature. See [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases) for platform builds.
+By default the application runs recognition, voice activity detection and translation through `ort` on CPU. Build prerequisites and the UI are described in [the project README](../README.md). The native ONNX Runtime library is loaded dynamically. The tested x86-64 host used version 1.32.0 with the bindings' API 28 feature. See [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases) for platform builds.
 
 The desktop launcher inherits its environment from the desktop session. One option for a per-user install is to copy the runtime shared object into the application's data directory.
 
@@ -16,8 +16,19 @@ A profile's `models` field overrides `SUBTITLE_MODELS`. Otherwise the app uses t
 
 - [Fluid Speech Pro ONNX](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/tree/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581) supplies the INT8 encoder, joint decoder, both external tensor files, vocabulary and configuration. Keep their original filenames together in `onnx/fluid/`. The Rust Parakeet TDT adapter uses 128 mel features and mono audio at 16 kHz.
 - [Silero VAD](https://github.com/snakers4/silero-vad/tree/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4) runs on 512 samples with 64 preceding samples of context and recurrent state. Its file is `onnx/fluid/silero_vad.onnx`.
-- `FLUID_THREADS` sets encoder CPU threads from 1 to 12. The default uses up to six available logical CPUs. The joint decoder uses one thread.
+- `FLUID_THREADS` sets encoder CPU threads from 1 to 12. The default uses up to six available logical CPUs. The joint decoder uses one thread. After checksum verification, Rust requests INT8 computation on both pinned graphs' MatMulNBits nodes with `accuracy_level=4`. The [runtime selects the available kernel](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/contrib_ops/cpu/quantization/matmul_nbits.cc). This can change recognition. A private temporary directory contains the modified graphs and hard links to the original external tensors during session creation. Read-only directories and initialization failures fall back to the original graphs. Set `FLUID_REFERENCE=1` to force the published graphs.
 - Fluid auto-transcribes 25 model languages. The selected ONNX adapter returns text and timings without a reliable language tag or word confidence score. The app uses whatlang on the unrestricted transcript. A reliable English or Spanish label and at least three words are required. Conflicting reliable partials or five-word windows veto translation. This conservative policy can withhold a valid translation. A missed language switch or incorrect transcription can still produce a false decision.
+
+## Optional Vulkan speech
+
+The tested ONNX Runtime distribution reports only CPUExecutionProvider. The optional Vulkan path uses [Fluid Speech Pro GGUF](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-gguf) with the native [parakeet.cpp ABI 11](https://github.com/mudler/parakeet.cpp/blob/2eac2e77d9c7ef8899f7a86a46e693ac5ac1a5cd/include/parakeet_capi.h). It requires an existing trusted Linux installation. The application invokes its own Rust worker and loads the native library directly. No separate caption server is required.
+
+Set `FLUID_DIR` to the installation root or use the default `$XDG_DATA_HOME/fluid-captions` (normally `~/.local/share/fluid-captions`). The expected layout matches [Fluid Captions](https://github.com/nglmercer/fluid-captions-obs/tree/bd9e189579d4d79d70672850a2a3f7487bd04370/fluid-captions).
+
+- `vendor/parakeet.cpp/build/libparakeet.so` and matching ggml shared libraries including the Vulkan backend
+- `models/fluid-speech-pro-q8_0.gguf` and `models/silero-vad-f16.gguf` matching the size and SHA-256 checks in the worker
+
+Keep the CPU models prepared. Enable `speech_device = "vulkan"` or use `--speech-device vulkan` for a CLI replay. The worker probes the device with a second of generated silence and requires Vulkan0. Audio segmentation still uses Silero ONNX. Only speech segments travel over a private socket. A missing installation, failed probe, timeout or worker failure selects CPU for the rest of the session. The initial response timeout is 20 s. The transcription read timeout is 8 s. A failed segment is retried locally on CPU. Allow extra time for the initial CPU load.
 
 ## Translation
 
@@ -31,4 +42,4 @@ The [ES–EN Translate project](https://github.com/nglmercer/es-en-translate) di
 
 The [Rust exporter](https://github.com/nglmercer/subtitle-overlay/blob/main/examples/live-captions/src/graph.rs) generates opset 17 graphs specialized for these six checkpoints. Each `hf/<preset>-<route>/` directory contains `encoder.onnx`, `decoder.onnx`, the original FP32 `model.safetensors`, `config.json`, `vocab.json`, `source.spm` and `target.spm`. Both graphs point to validated byte ranges in the original weights using the ONNX external data convention. Moving only the two graphs breaks inference.
 
-The decoder uses two hypotheses, blocks repeated trigrams, and caps decoding at 128 tokens. Source text is split near word boundaries at up to 96 pieces. Base requests the target prefix used by the reference wrapper. Base ES → EN has no literal `>>eng<<` vocabulary entry, so this maps to its unknown token. The model still produced English in the smoke test. This implementation recomputes the decoder prefix at each step. Exact parity with other inference engines or precisions is unverified.
+The decoder uses two hypotheses, blocks repeated trigrams, and caps decoding at 128 tokens. Source text is split near word boundaries at up to 96 pieces. Base requests the target prefix used by the reference wrapper. Base ES → EN has no literal `>>eng<<` vocabulary entry, so this maps to its unknown token. The model still produced English in the smoke test. The encoder projects cross-attention keys and values once per input. Each decoder invocation batches the active hypotheses, accepts the previous self-attention keys and values and returns the new token's projections. The beam search keeps the cache belonging to each selected parent. See [timings and text comparisons](RESULTS.md#translation-engines).

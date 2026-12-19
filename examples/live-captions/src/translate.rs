@@ -121,25 +121,47 @@ impl Translator {
             ])?;
             let (_, memory) = enc[0].try_extract_tensor::<f32>()?;
             let eos = self.cfg.eos_token_id;
-            let mut beams = vec![(vec![self.cfg.decoder_start_token_id], 0f32)];
-            for _ in 0..128 {
+            let slots = self.cfg.decoder_layers * 2;
+            let mut beams = vec![(
+                vec![self.cfg.decoder_start_token_id],
+                0f32,
+                Vec::<f32>::new(),
+            )];
+            for step in 0..128 {
+                // Keep completed beams in the pool, without sending them back to ORT.
                 let mut pool = Vec::new();
-                for (output, score) in beams {
-                    if output.last() == Some(&eos) {
-                        pool.push((output, score));
-                        continue;
+                let mut active = Vec::new();
+                for beam in beams {
+                    if beam.0.last() == Some(&eos) {
+                        pool.push(beam);
+                    } else {
+                        active.push(beam);
                     }
+                }
+                let batch = active.len();
+                let ids = active.iter().map(|b| b.0[step]).collect::<Vec<_>>();
+                let past = active
+                    .iter_mut()
+                    .flat_map(|b| b.2.drain(..))
+                    .collect::<Vec<_>>();
+                let scores = self.decoder.run(ort::inputs![
+                    Tensor::from_array(([batch], ids))?,
+                    TensorRef::from_array_view((
+                        [1, d],
+                        &self.positions[step * d..(step + 1) * d]
+                    ))?,
+                    TensorRef::from_array_view(([size, slots, d], memory))?,
+                    TensorRef::from_array_view(([batch, step, slots, d], past.as_slice()))?
+                ])?;
+                let logits = scores[0].try_extract_tensor::<f32>()?.1;
+                let current = scores[1].try_extract_tensor::<f32>()?.1;
+                for (row, (output, score, _)) in active.into_iter().enumerate() {
+                    let width = slots * d;
+                    let mut cache = past[row * step * width..(row + 1) * step * width].to_vec();
+                    cache.extend_from_slice(&current[row * width..(row + 1) * width]);
+                    let v = self.cfg.vocab_size as usize;
+                    let logits = &logits[row * v..(row + 1) * v];
                     let n = output.len();
-                    let mask = (0..n * n)
-                        .map(|i| if i % n > i / n { -1e9f32 } else { 0. })
-                        .collect::<Vec<_>>();
-                    let scores = self.decoder.run(ort::inputs![
-                        TensorRef::from_array_view(([n], output.as_slice()))?,
-                        positions(n)?,
-                        TensorRef::from_array_view(([size, d], memory))?,
-                        Tensor::from_array(([n, n], mask))?
-                    ])?;
-                    let (_, logits) = scores[0].try_extract_tensor::<f32>()?;
                     let mut top = [(0, f32::NEG_INFINITY); 2];
                     for (i, &v) in logits.iter().enumerate() {
                         if v <= top[1].1 || i as i64 == self.cfg.decoder_start_token_id {
@@ -164,7 +186,7 @@ impl Translator {
                     for (id, v) in top {
                         let mut seq = output.clone();
                         seq.push(id as i64);
-                        pool.push((seq, score + (v - max) - z));
+                        pool.push((seq, score + (v - max) - z, cache.clone()));
                     }
                 }
                 pool.sort_by(|a, b| (b.1 / b.0.len() as f32).total_cmp(&(a.1 / a.0.len() as f32)));
@@ -174,7 +196,7 @@ impl Translator {
                     break;
                 }
             }
-            let (best, _) = beams
+            let (best, _, _) = beams
                 .into_iter()
                 .find(|b| b.0.last() == Some(&eos))
                 .context("translation length limit")?;

@@ -1,4 +1,6 @@
 mod audio;
+#[cfg(test)]
+mod bench;
 mod config;
 #[cfg(feature = "desktop")]
 mod desktop;
@@ -8,9 +10,11 @@ mod engine;
 mod form;
 mod graph;
 mod models;
+mod speech;
 mod translate;
 #[cfg(feature = "desktop")]
 mod tray;
+mod vulkan;
 use anyhow::{bail, Context, Result};
 use config::Config;
 use engine::{Event, Session};
@@ -18,6 +22,9 @@ use std::{path::PathBuf, time::Duration};
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args == ["--fluid-vulkan-worker"] {
+        return vulkan::serve();
+    }
     let mut take = |arg: &str| -> Result<Option<String>> {
         if let Some(i) = args.iter().position(|s| s == arg) {
             args.remove(i);
@@ -30,6 +37,7 @@ fn main() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(config::path);
     let model = take("--model")?;
+    let speech_device = take("--speech-device")?;
     let root = take("--models")?;
     let mode = take("--mode")?;
     let file = take("--file")?.map(PathBuf::from);
@@ -55,7 +63,7 @@ fn main() -> Result<()> {
             "gui"
         });
     if command == "--help" || command == "-h" {
-        println!("live-captions [gui|prepare|verify|preview|install|translate ROUTE TEXT|--file WAV|--mic default] [--config PATH] [--models PATH] [--model tiny|small|base] [--mode bilingual|original|translation] [--no-partials] [--no-overlay] [--metrics] [--print-text]");
+        println!("live-captions [gui|prepare|verify|preview|install|translate ROUTE TEXT|--file WAV|--mic default] [--config PATH] [--models PATH] [--model tiny|small|base] [--speech-device cpu|vulkan] [--mode bilingual|original|translation] [--no-partials] [--no-overlay] [--metrics] [--print-text]");
         return Ok(());
     }
     anyhow::ensure!(file.is_none() || mic.is_none(), "Elige una sola fuente");
@@ -70,6 +78,9 @@ fn main() -> Result<()> {
         bail!("Compila con la función desktop")
     }
     let mut cfg = Config::load(&path)?;
+    if let Some(device) = speech_device {
+        cfg.speech_device = device;
+    }
     if let Some(m) = model {
         cfg.model = m;
     }
@@ -161,6 +172,7 @@ fn main() -> Result<()> {
                             println!("{text}");
                         }
                     }
+                    Event::Fallback(_) => {}
                     Event::End(r) => {
                         r?;
                         if !headless {

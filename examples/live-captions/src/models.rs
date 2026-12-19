@@ -106,6 +106,17 @@ fn artifacts(
             )
         })
 }
+#[cfg(feature = "desktop")]
+pub fn available(root: &Path) -> Result<()> {
+    for (name, size, _, _) in artifacts("onnx/fluid/") {
+        ensure!(
+            root.join(name).metadata().is_ok_and(|m| m.len() == size),
+            "No se encontró el modelo de voz. Revisa la carpeta antes de cambiarla."
+        );
+    }
+    Ok(())
+}
+
 pub fn check(root: &Path, prefix: &str) -> Result<()> {
     let mut count = 0;
     for (name, size, digest, _) in artifacts(prefix) {

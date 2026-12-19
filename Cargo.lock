@@ -1370,6 +1370,7 @@ dependencies = [
  "gtk4",
  "hound",
  "ksni",
+ "libloading",
  "libpulse-binding",
  "libpulse-simple-binding",
  "ort",

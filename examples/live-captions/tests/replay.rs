@@ -5,10 +5,31 @@ use std::process::Command;
 #[test]
 #[ignore = "requires prepared Fluid and Tiny models, ONNX Runtime and an ES/EN/FR replay WAV"]
 fn replay() -> Result<()> {
+    verify("cpu", false)
+}
+
+#[test]
+#[ignore = "requires the replay WAV, models and a Vulkan Fluid installation"]
+fn vulkan() -> Result<()> {
+    verify("vulkan", false)
+}
+
+#[test]
+#[ignore = "requires the replay WAV and local CPU models"]
+fn missing_vulkan_uses_cpu() -> Result<()> {
+    verify("vulkan", true)
+}
+
+fn verify(device: &str, missing: bool) -> Result<()> {
     let home = tempfile::tempdir()?;
     let audio = std::env::var_os("CAPTIONS_WAV").expect("set CAPTIONS_WAV to the test file");
-    let output = Command::new(env!("CARGO_BIN_EXE_live-captions"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_live-captions"));
+    if missing {
+        command.env("FLUID_DIR", home.path());
+    }
+    let output = command
         .env("XDG_CONFIG_HOME", home.path())
+        .args(["--speech-device", device])
         .args(["--metrics", "--no-overlay", "--no-partials", "--file"])
         .arg(audio)
         .output()?;
@@ -18,6 +39,14 @@ fn replay() -> Result<()> {
         String::from_utf8_lossy(&output.stderr)
     );
 
+    let report = String::from_utf8_lossy(&output.stderr);
+    let expected = if device == "vulkan" && !missing {
+        "Fluid Vulkan listo"
+    } else {
+        "Fluid CPU listo"
+    };
+    assert!(report.contains(expected), "{report}");
+    assert_eq!(report.contains("Vulkan falló"), missing);
     let mut finals = Vec::new();
     let mut translated = Vec::new();
     let mut ready = [false; 2];

@@ -25,6 +25,7 @@ ureq = "3"
 tempfile = "3"
 whatlang = "0.18"
 hound = "3"
+libloading = "0.9"
 libpulse-binding = "2"
 libpulse-simple-binding = "2"
 gtk = { package = "gtk4", version = "0.10", optional = true }

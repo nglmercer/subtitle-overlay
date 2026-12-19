@@ -1,7 +1,12 @@
 use crate::config::Config;
 use anyhow::Result;
 use gtk::{prelude::*, Box as Panel, Orientation::*};
-use std::collections::HashMap;
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 type Options = &'static [(&'static str, &'static str)];
 type Section = (
@@ -16,6 +21,7 @@ enum Field {
 pub struct Form {
     fields: HashMap<&'static str, Field>,
     pub widget: Panel,
+    edited: Rc<Cell<Option<Instant>>>,
 }
 impl Form {
     pub fn build() -> Self {
@@ -48,6 +54,14 @@ impl Form {
                         "model",
                         "Traductor",
                         &[("tiny", "Tiny"), ("small", "Small"), ("base", "Base")],
+                    ),
+                    (
+                        "speech_device",
+                        "Aceleración de voz",
+                        &[
+                            ("cpu", "CPU · ONNX"),
+                            ("vulkan", "Vulkan · respaldo en CPU"),
+                        ],
                     ),
                     ("mic", "Micrófono", &[]),
                     ("partials", "Avances en vivo", &[]),
@@ -137,10 +151,57 @@ impl Form {
             }
             tabs.add_titled(&grid, Some(title), title);
         }
-        Self { fields, widget }
+        let edited = Rc::new(Cell::new(None));
+        for field in fields.values() {
+            let pending = edited.clone();
+            let notify = move || pending.set(Some(Instant::now()));
+            match field {
+                Field::Input(e) => {
+                    e.connect_changed(move |_| notify());
+                }
+                Field::Toggle(b) => {
+                    b.connect_active_notify(move |_| notify());
+                }
+                Field::Choice(c, _) => {
+                    c.connect_changed(move |_| notify());
+                }
+            }
+        }
+        Self {
+            fields,
+            widget,
+            edited,
+        }
+    }
+    pub fn pending(&self) -> bool {
+        if self
+            .edited
+            .get()
+            .is_some_and(|t| t.elapsed() >= Duration::from_millis(240))
+        {
+            self.edited.set(None);
+            true
+        } else {
+            false
+        }
+    }
+    pub fn reset(&self) {
+        self.edited.set(None);
+    }
+    pub fn partial_controls(&self, cfg: &Config) {
+        let show = cfg.mode != "translation";
+        if let Some(Field::Toggle(toggle)) = self.fields.get("partials") {
+            toggle.set_sensitive(show);
+            toggle
+                .set_tooltip_text((!show).then_some("Solo traducción espera a la frase completa"));
+        }
+        if let Some(Field::Input(input)) = self.fields.get("partial_ms") {
+            input.set_sensitive(show && cfg.partials);
+        }
     }
     pub fn choices(&self, key: &str, list: &[String]) {
         if let Some(Field::Choice(combo, _)) = self.fields.get(key) {
+            let pending = self.edited.get();
             let current = combo.active_text().unwrap_or_default();
             combo.remove_all();
             for name in list {
@@ -149,6 +210,7 @@ impl Form {
             if let Some(entry) = combo.child().and_then(|w| w.downcast::<gtk::Entry>().ok()) {
                 entry.set_text(&current);
             }
+            self.edited.set(pending);
         }
     }
     pub fn load(&self, c: &Config) {
@@ -174,6 +236,8 @@ impl Form {
                 }
             }
         }
+        self.partial_controls(c);
+        self.reset();
     }
     pub fn read(&self) -> Result<Config> {
         let mut table = toml::Table::try_from(Config::default())?;
