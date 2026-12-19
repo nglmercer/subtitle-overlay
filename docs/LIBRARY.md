@@ -67,4 +67,4 @@ Positions are top_center, center and bottom_center. Span offsets are byte indice
 
 The JSON from `so_capabilities` includes `backend`, `connected`, `generation` and `outputs`. In `so_poll_event` the types `disconnected` and `reconnected` include `generation`. A disconnection also includes `message`. The type `missing_glyphs` includes `output`, `id` and `count`. Ignore unknown event types and refresh the snapshot if events overflow.
 
-Optional language bindings can call the C ABI or use a thin IPC adapter in the example. The ABI does not depend on ASR, audio, Python or OBS.
+Optional language bindings can call the C ABI or use a thin IPC adapter in the example. The ABI does not depend on ASR, audio, GTK or OBS.

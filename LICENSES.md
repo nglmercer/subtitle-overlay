@@ -1,13 +1,14 @@
-# License and attribution inventory
+# Notices
 
-The original code in Subtitle Overlay is available under the [MIT License](LICENSE). This covers the Rust library, C interface, examples, desktop controls, tests and Shell integration. Third-party components and speech and translation models retain their own terms.
+Original library, client, test, packaging and extension code uses the [MIT license](LICENSE). Dependencies, runtimes and models retain their licenses. The SDK includes available Cargo dependency notices under `licenses/`. The whatlang 0.18 license comes from the [corresponding source revision](https://github.com/greyblake/whatlang-rs/blob/584009bbdbd715681fc1c144ac986814104bedbc/LICENSE).
 
-| Component | Reported license / source |
+| Component | Source and notice |
 | --- | --- |
-| Fluid Captions protocol, engine and client | MIT, nglmercer; see upstream [license inventory](https://github.com/nglmercer/fluid-captions-obs/blob/master/LICENSE.md) |
-| Fluid Speech Pro | CC BY 4.0; attribution “Fluid Speech Pro by FluidVoice” |
-| parakeet.cpp, Silero VAD, ELD | MIT according to upstream inventory |
-| ES–EN Translate Tiny/Small v3 | Apache-2.0 according to model cards |
-| ES–EN Translate Base v3 | CC BY 4.0 according to model cards |
+| Fluid Speech Pro by FluidVoice | [Official ONNX model](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx), CC BY 4.0 |
+| Silero VAD | [Upstream](https://github.com/snakers4/silero-vad), MIT |
+| Tiny and Small v3 | [Model references](docs/MODELS.md), Apache-2.0 as reported by the model cards |
+| Base v3 | [Model references](docs/MODELS.md), CC BY 4.0 as reported by the model cards |
+| ONNX Runtime | [Microsoft](https://github.com/microsoft/onnxruntime), separately installed |
+| GTK4 and libpulse | System libraries, separately installed |
 
-The application connects to the independent Fluid Captions service. OBS's GPL-licensed plugin is not required for this example. Preserve notices and attribution if distributing any upstream code or converted weights. Review model source dataset terms, original model licenses, dependency notices and redistribution permission before packaging weights. The repository contains no model weights. The optional desktop app uses PySide6 Essentials and tomli-w installed separately. Consult the [Qt for Python licensing information](https://doc.qt.io/qtforpython-6/licenses.html) and installed package notices before redistributing a bundled runtime.
+The client creates local ONNX graphs from the translation weights. The SDK excludes all model weights, generated ONNX graphs, GTK4, libpulse and ONNX Runtime. Preserve upstream attribution and review the applicable terms before redistributing those components.

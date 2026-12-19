@@ -1,0 +1,34 @@
+[package]
+name = "live-captions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+publish = false
+
+[features]
+default = ["desktop"]
+desktop = ["dep:gtk", "dep:ksni"]
+
+[dependencies]
+subtitle-overlay = { path = "../../crates/subtitle-overlay" }
+anyhow = "1"
+serde.workspace = true
+serde_json.workspace = true
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray", "api-28", "std"] }
+parakeet-rs = { version = "=0.5.0", default-features = false, features = ["cpu", "load-dynamic", "api-28"] }
+sentencepiece-rs = "0.2.2"
+prost = "0.14"
+toml = "1"
+sha2 = "0.10"
+ureq = "3"
+tempfile = "3"
+whatlang = "0.18"
+hound = "3"
+libpulse-binding = "2"
+libpulse-simple-binding = "2"
+gtk = { package = "gtk4", version = "0.10", optional = true }
+ksni = { version = "0.3.8", features = ["blocking"], optional = true }
+
+[dev-dependencies]
+zbus = "5"

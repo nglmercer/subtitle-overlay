@@ -1,13 +1,10 @@
 # Copy selected keys to ~/.config/subtitle-overlay/config.toml.
-# Omit paths to inherit FLUID_DIR, SUBTITLE_MODELS or the built-in defaults.
-# fluid_dir = "~/.local/share/fluid-captions"
 # models = "~/.local/share/subtitle-overlay/models"
 mic = "default"
 mode = "bilingual"
 model = "tiny"
 partials = true
-partial_ms = 600
-translate_stable_prefix = false
+partial_ms = 1800
 
 backend = "auto"
 monitor = "all"

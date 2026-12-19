@@ -1,0 +1,12 @@
+.captions {padding: 22px 24px;}
+.headline {font-size: 23px; font-weight: 750;}
+.sample {padding: 14px; background: #122a30; color: #f7fcfa; border-radius: 14px; font-weight: 650; font-size: 19px;}
+.translated {color: #8ce6dc; font-size: 17px;}
+.meter {padding: 12px 14px; border-radius: 12px; background: alpha(currentColor,0.055);}
+.meter .heading {font-weight: 700;}
+.meter progress {min-width: 5px; min-height: 5px; margin: 0; background: #1da68c; border: none;}
+.meter trough {min-height: 5px; background: alpha(currentColor,0.11); border: none;}
+.captions button {border-radius: 8px; padding: 6px 12px;}
+.captions button.suggested-action {background: #126965; color: white; border-color: #126965; font-weight: 650;}
+.captions button.destructive-action {background: #ac393d; border-color: #ac393d;}
+.captions stackswitcher button:checked {background: alpha(#16a394,0.16);}

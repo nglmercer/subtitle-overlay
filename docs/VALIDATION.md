@@ -17,14 +17,14 @@ Compare deterministic pixel outputs with fixed font versions for multilingual te
 | ES and EN utterances, alternating | Correct direction; source retained |
 | Portuguese, French, German and remaining supported languages | Original text; no translation request unless positively identified ES/EN |
 | Short ambiguous utterances, names, silence, Maltese and out-of-model speech | Unknown/uncertain remains original where a transcript exists |
-| Mixed ES/EN, ES/PT, EN/FR | Original preserved; translate only reliable eligible spans when enabled |
+| Mixed ES/EN, ES/PT, EN/FR | Keep original on conflicting language evidence |
 | Duplicate final, changed partial, lost/out-of-order frame | No stale or duplicated caption |
 | Translation response after TTL/reconnect/clear | Discard response |
-| Engine crash, microphone loss, MT timeout/worker crash | Renderer survives and original fallback works |
+| Inference error, microphone loss, translation failure | Renderer survives and original fallback works |
 | Model corruption, missing model, offline startup | Actionable status; independent original subtitle path |
 | Long continuous speech, background noise, overlapping speakers | Record recognition and routing errors; no capture deadlock |
 
-Use fake adapters to assert all routing and ordering invariants deterministically. Then use licensed or consented recordings with multilingual ground truth. Keep calibration and evaluation corpora separate. Include speech with similar languages (Portuguese/Galician where feasible), accents, code switching, proper nouns and ambiguous short replies. Report WER/CER, language confusion matrix, ES/EN precision/recall, false-translation rate among other languages, unknown rate, direction accuracy, and translation quality via paired human review and optionally BLEU/chrF. Establish measured acceptance thresholds during Phase 0; prioritize minimizing false translations and report coverage tradeoffs. Require zero unintended translations in deterministic policy fixtures.
+Use fake adapters to assert all routing and ordering invariants deterministically. Then use licensed or consented recordings with multilingual ground truth. Keep calibration and evaluation corpora separate. Include speech with similar languages (Portuguese/Galician where feasible), accents, code switching, proper nouns and ambiguous short replies. Report WER/CER, language confusion matrix, ES/EN precision/recall, false-translation rate among other languages, unknown rate, direction accuracy, and translation quality via paired human review and optionally BLEU/chrF. Prioritize minimizing false translations and report coverage tradeoffs. Require zero unintended translations in deterministic policy fixtures.
 
 ## Performance targets (provisional)
 

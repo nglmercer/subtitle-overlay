@@ -1,39 +1,34 @@
-# Model and service integration
+# Local inference and model files
 
-## Speech and language identification
+The application runs the recognition, voice activity and translation networks through `ort` on CPU. Build prerequisites and the UI are described in [the project README](../README.md). The native ONNX Runtime library is loaded dynamically. The tested x86-64 host used version 1.32.0 with the bindings' API 28 feature. See [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases) for platform builds.
 
-[Fluid Captions for OBS](https://github.com/nglmercer/fluid-captions-obs/tree/bd9e189579d4d79d70672850a2a3f7487bd04370) provides an independent Bun/TypeScript engine with WebSocket protocol v1. Reuse that engine through its existing client contract instead of rewriting ASR or importing OBS plugin components.
+The desktop launcher inherits its environment from the desktop session. One option for a per-user install is to copy the runtime shared object into the application's data directory.
 
-- GET /health, WebSocket /events (JSON hello, config, source, status, segment), /audio?source=ID (binary float32 little-endian mono 16 kHz).
-- Segment contains id, source, state partial/final, start/end in audio seconds, text, lang, langConf, words, spans and stable count.
-- Engine defaults to partial interval 1000 ms, min pause 400 ms, maximum utterance 15 s, VAD threshold 0.5.
-- [Fluid Speech Pro GGUF](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-gguf) Q8_0 (~941 MB), SHA-256 1b9c613fe3b058895885105e696c203a1a0b47c37eace80d18b51e20dcdc5ffd as pinned by upstream. Silero VAD F16 SHA-256 8160489282352accc0e95925c2f6bf3d76fb8f7bccdce5c7e46808cb15e8443c. Use upstream fetch and parakeet setup scripts (C ABI 11 at reference commit).
-- 25 supported languages: bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk. ELD covers 24 of these; Maltese language labeling is unreliable. Languages beyond ASR coverage have no transcription guarantee.
-- Upstream ELD smooths five-word windows, merges short spans and inherits previous language on unreliable short utterances. Its langConf is a relative margin or dominant word share. Classifying solely on this number can mistranslate ambiguous speech or code-switching. Before enabling translation for uncertain spans, extend upstream protocol or add a local ELD adapter that exposes evidence (reliable flag, candidate scores/margin, per-span evidence, sticky/provisional origin), calibrated using multilingual held-out speech. The v1 client requires unrestricted detection, a single consistent span, at least three words and a margin strictly above 0.55 for three to five words or above 0.5 for longer segments. These thresholds filter inherited and unreliable labels. They also trade coverage of short phrases for fewer false translations.
-- The client also checks that the word texts joined by spaces match the transcript, that each word has a finite confidence in [0, 1] and that the arithmetic mean reaches 0.85 for a language margin at or below 0.55 or 0.70 otherwise. These are empirical safeguards against fluent-looking recognition errors. The numbers are specific to the tested protocol and model.
-- A multi-span revision or two qualifying languages for one segment suppress translation for the rest of that segment. The detector sees partials even when their display is disabled. It tracks up to 32 unfinished segment IDs per source and clears evidence on finalization or reconnect. An absent or ambiguous label alone cannot select a translation direction. The final transcript remains the authority for the original text. For unsupported speech that ASR misrecognizes, measure errors and do not claim universal language rejection.
+```sh
+install -Dm755 /path/to/libonnxruntime.so "${XDG_DATA_HOME:-$HOME/.local/share}/subtitle-overlay/libonnxruntime.so"
+target/release/live-captions prepare --model tiny
+target/release/live-captions verify --model tiny
+```
 
-See [local integration results](RESULTS.md) for BC-250 observations. Use the existing license and attribution for the model.
+A profile's `models` field overrides `SUBTITLE_MODELS`. Otherwise the app uses the models directory under its XDG data directory. A development build can reuse an existing workspace `models/` when the XDG cache is absent. The [manifest](../examples/live-captions/models.tsv) records the exact relative path, length in bytes, SHA-256 and pinned URL for each of 37 files. The executable embeds the manifest. Preparation writes verified temporary downloads atomically. Starting inference checks the files for each engine independently. The original-only mode needs no translation files.
 
-## Local translation
+## Speech
 
-[ES–EN Translate](https://github.com/nglmercer/es-en-translate/tree/4b3c47883816f484c210c7cd827ff7fc8211177a) includes inference source and a [benchmark dashboard](https://nglmercer.github.io/es-en-translate/). The six v3 Hugging Face model repositories expose INT8 CTranslate2 and Transformers artifacts. The following revisions and INT8 paths were confirmed via Hub metadata.
+- [Fluid Speech Pro ONNX](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/tree/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581) supplies the INT8 encoder, joint decoder, both external tensor files, vocabulary and configuration. Keep their original filenames together in `onnx/fluid/`. The Rust Parakeet TDT adapter uses 128 mel features and mono audio at 16 kHz.
+- [Silero VAD](https://github.com/snakers4/silero-vad/tree/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4) runs on 512 samples with 64 preceding samples of context and recurrent state. Its file is `onnx/fluid/silero_vad.onnx`.
+- `FLUID_THREADS` sets encoder CPU threads from 1 to 12. The default uses up to six available logical CPUs. The joint decoder uses one thread.
+- Fluid auto-transcribes 25 model languages. The selected ONNX adapter returns text and timings without a reliable language tag or word confidence score. The app uses whatlang on the unrestricted transcript. A reliable English or Spanish label and at least three words are required. Conflicting reliable partials or five-word windows veto translation. This conservative policy can withhold a valid translation. A missed language switch or incorrect transcription can still produce a false decision.
 
-| Preset/direction | Hugging Face repository | Revision | INT8 directory |
-| --- | --- | --- | --- |
-| Tiny EN → ES | [melser/es-en-translate-tiny-en-es-v3](https://huggingface.co/melser/es-en-translate-tiny-en-es-v3) | f329d96d911871b1fcd76ec97e4ec1ef4eb1c60e | ctranslate2/tiny-en-es-int8 |
-| Tiny ES → EN | [melser/es-en-translate-tiny-es-en-v3](https://huggingface.co/melser/es-en-translate-tiny-es-en-v3) | 8ce88b6732dda8a72179930cb2c089951cba126e | ctranslate2/tiny-es-en-int8 |
-| Small EN → ES | [melser/es-en-translate-small-en-es-v3](https://huggingface.co/melser/es-en-translate-small-en-es-v3) | 32df24d4eadae14ef8ed7f18e756fc8bddbec8ba | ctranslate2/small-en-es-int8 |
-| Small ES → EN | [melser/es-en-translate-small-es-en-v3](https://huggingface.co/melser/es-en-translate-small-es-en-v3) | ded57cde90ca39f00079b223bc4fa602643689b4 | ctranslate2/small-es-en-int8 |
-| Base EN → ES | [melser/es-en-translate-base-en-es-v3](https://huggingface.co/melser/es-en-translate-base-en-es-v3) | afe6cecbb53e6706521a94eb952f5f9aec71cbad | ctranslate2/base-en-es-int8 |
-| Base ES → EN | [melser/es-en-translate-base-es-en-v3](https://huggingface.co/melser/es-en-translate-base-es-en-v3) | 982e9a4a0b11a4472f1a33e14709185047e3f967 | ctranslate2/base-es-en-int8 |
+## Translation
 
-Each directory contains model.bin, config.json, shared_vocabulary.json, source.spm, target.spm and tokenizer metadata. Download allowlisted files at a pinned revision with progress, verified hashes from a generated manifest, staging directory and atomic publication. Verify completeness before loading; preserve working cached models on failure. Provide opt-in download command and offline mode. Tiny is a provisional lower-latency default; users can select other sizes after benchmarking. Never automatically download all six.
+The [ES–EN Translate project](https://github.com/nglmercer/es-en-translate) distributes Marian weights and tokenizers. At the pinned revisions each repository provided Transformers safetensors and a CTranslate2 INT8 export. None provided prebuilt ONNX graphs.
 
-### Inference contract
+| Preset | Spanish to English | English to Spanish |
+| --- | --- | --- |
+| Tiny | [es-en](https://huggingface.co/melser/es-en-translate-tiny-es-en-v3/tree/8ce88b6732dda8a72179930cb2c089951cba126e) | [en-es](https://huggingface.co/melser/es-en-translate-tiny-en-es-v3/tree/f329d96d911871b1fcd76ec97e4ec1ef4eb1c60e) |
+| Small | [es-en](https://huggingface.co/melser/es-en-translate-small-es-en-v3/tree/ded57cde90ca39f00079b223bc4fa602643689b4) | [en-es](https://huggingface.co/melser/es-en-translate-small-en-es-v3/tree/32df24d4eadae14ef8ed7f18e756fc8bddbec8ba) |
+| Base | [es-en](https://huggingface.co/melser/es-en-translate-base-es-en-v3/tree/982e9a4a0b11a4472f1a33e14709185047e3f967) | [en-es](https://huggingface.co/melser/es-en-translate-base-en-es-v3/tree/afe6cecbb53e6706521a94eb952f5f9aec71cbad) |
 
-Follow upstream [translate.py](https://github.com/nglmercer/es-en-translate/blob/4b3c47883816f484c210c7cd827ff7fc8211177a/artifacts/es-en-translate/translate.py): source SentencePiece encoding, explicit target prefix for Base (>>spa<< EN→ES, >>eng<< ES→EN), conditional source EOS per config add_source_eos, CTranslate2 translate_batch and target SentencePiece decoding after filtering special tokens. Tiny and Small use their own directional artifacts without Base prefixes. Preserve punctuation and verify output with upstream parity fixtures for all six models. Set beam 2 initially, test beam 1 for latency. Bound source and decoding length; split long utterances on safe sentence/token boundaries without truncating user text silently.
+The [Rust exporter](https://github.com/nglmercer/subtitle-overlay/blob/main/examples/live-captions/src/graph.rs) generates opset 17 graphs specialized for these six checkpoints. Each `hf/<preset>-<route>/` directory contains `encoder.onnx`, `decoder.onnx`, the original FP32 `model.safetensors`, `config.json`, `vocab.json`, `source.spm` and `target.spm`. Both graphs point to validated byte ranges in the original weights using the ONNX external data convention. Moving only the two graphs breaks inference.
 
-Use persistent worker(s), tokenizer and Translator instances keyed by exact model/direction. Initial portable CPU INT8 path via Python with CTranslate2/SentencePiece; evaluate C++ ABI/native adapter later. ASR on parakeet Vulkan can coexist with MT on CPU on AMD BC-250. CUDA is an optional MT device where supported; Vulkan MT support is not assumed. Choose thread caps through measurements. Define local JSON-lines protocol with request id, generation, source, segment id, revision, direction, text and deadline; response carries matching identifiers, translated text or typed error, model revision, latency. Bound line length and timeouts. Workers keep diagnostic logs on stderr and protocol frames on stdout. Restart crashed worker with bounded backoff. Do not invoke the upstream one-shot script for every segment.
-
-The model cards advertise Apache-2.0 for Tiny/Small and CC BY 4.0 for Base. See LICENSES.md for redistribution review. All six exports have passed local inference smoke tests. Check parity when changing inference runtimes.
+The decoder uses two hypotheses, blocks repeated trigrams, and caps decoding at 128 tokens. Source text is split near word boundaries at up to 96 pieces. Base requests the target prefix used by the reference wrapper. Base ES → EN has no literal `>>eng<<` vocabulary entry, so this maps to its unknown token. The model still produced English in the smoke test. This implementation recomputes the decoder prefix at each step. Exact parity with other inference engines or precisions is unverified.

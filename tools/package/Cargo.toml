@@ -1,0 +1,15 @@
+[package]
+name = "overlay-package"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+flate2 = "1"
+serde_json.workspace = true
+sha2 = "0.10"
+tar = "0.4"
+tempfile = "3"
+zip = { version = "2.4.2", default-features = false }

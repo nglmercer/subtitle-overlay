@@ -1,0 +1,262 @@
+use crate::{config::Config, translate};
+use anyhow::{ensure, Result};
+use libpulse_binding::{
+    sample::{Format, Spec},
+    stream::Direction,
+};
+use libpulse_simple_binding::Simple;
+use ort::{
+    environment::Environment,
+    session::Session,
+    value::{Tensor, TensorRef},
+};
+use std::{path::Path, thread, time::Duration};
+
+const FRAME: usize = 512;
+pub struct Segment {
+    pub pcm: Vec<f32>,
+    pub complete: bool,
+}
+
+struct Vad {
+    session: Session,
+    state: [f32; 256],
+    window: [f32; 576],
+}
+impl Vad {
+    fn probability(&mut self, samples: &[f32]) -> Result<f32> {
+        self.window.copy_within(512.., 0);
+        self.window[64..].copy_from_slice(samples);
+        let out = self.session.run(ort::inputs![
+          "input"=>TensorRef::from_array_view(([1,576],&self.window[..]))?,
+          "state"=>TensorRef::from_array_view(([2,1,128],&self.state[..]))?,
+          "sr"=>Tensor::from_array((Vec::<usize>::new(),vec![16000i64]))?
+        ])?;
+        let (_, next) = out["stateN"].try_extract_tensor::<f32>()?;
+        self.state.copy_from_slice(next);
+        Ok(out["output"].try_extract_tensor::<f32>()?.1[0])
+    }
+}
+
+/// 32 ms blocks. Include a short pre-roll and split long utterances before
+/// they exceed Fluid's intended context window.
+#[derive(Default)]
+struct Endpoint {
+    live: bool,
+    quiet: usize,
+    pcm: Vec<f32>,
+    last_partial: usize,
+}
+impl Endpoint {
+    fn push(&mut self, block: &[f32], prob: f32, partial_ms: Option<u64>) -> Option<Segment> {
+        self.pcm.extend_from_slice(block);
+        if prob >= 0.5 {
+            self.live = true;
+            self.quiet = 0
+        }
+        if !self.live {
+            if self.pcm.len() > FRAME * 6 {
+                self.pcm.drain(..FRAME);
+            }
+            return None;
+        }
+        if prob < 0.35 {
+            self.quiet += 1
+        } else {
+            self.quiet = 0
+        }
+        if self.quiet >= 13 || self.pcm.len() >= 16000 * 15 {
+            let segment = Segment {
+                pcm: std::mem::take(&mut self.pcm),
+                complete: true,
+            };
+            *self = Self::default();
+            return Some(segment);
+        }
+        if partial_ms.is_some_and(|ms| self.pcm.len() - self.last_partial >= ms as usize * 16)
+            && self.quiet == 0
+        {
+            self.last_partial = self.pcm.len();
+            return Some(Segment {
+                pcm: self.pcm.clone(),
+                complete: false,
+            });
+        }
+        None
+    }
+}
+fn microphone(cfg: &Config) -> Result<Simple> {
+    let spec = Spec {
+        format: Format::S16NE,
+        channels: 1,
+        rate: 16000,
+    };
+    Simple::new(
+        None,
+        "Subtítulos en vivo",
+        Direction::Record,
+        (cfg.mic != "default").then_some(&cfg.mic),
+        "Voz",
+        &spec,
+        None,
+        None,
+    )
+    .map_err(|e| anyhow::anyhow!("Micrófono no disponible: {e}"))
+}
+pub fn capture(
+    env: &Environment,
+    cfg: &Config,
+    file: Option<&Path>,
+    running: impl Fn() -> bool,
+    mut emit: impl FnMut(Segment) -> bool,
+    mut state: impl FnMut(&str),
+) -> Result<()> {
+    let mut vad = Vad {
+        session: translate::session(env, &cfg.models.join("onnx/fluid/silero_vad.onnx"))?,
+        state: [0.; 256],
+        window: [0.; 576],
+    };
+    let mut endpoint = Endpoint::default();
+    let mut process = |samples: &[f32]| -> Result<bool> {
+        let probability = vad.probability(samples)?;
+        Ok(endpoint
+            .push(samples, probability, cfg.partials.then_some(cfg.partial_ms))
+            .is_none_or(&mut emit))
+    };
+    let mut samples = [0.; FRAME];
+    if let Some(path) = file {
+        let mut reader = hound::WavReader::open(path)?;
+        let fmt = reader.spec();
+        ensure!(
+            fmt.channels == 1
+                && fmt.sample_rate == 16000
+                && fmt.bits_per_sample == 16
+                && fmt.sample_format == hound::SampleFormat::Int,
+            "Se necesita WAV PCM mono de 16 kHz y 16 bits"
+        );
+        let mut stream = reader.samples::<i16>();
+        while running() {
+            let mut read = 0;
+            samples.fill(0.);
+            for (s, raw) in samples.iter_mut().zip(stream.by_ref()) {
+                *s = raw? as f32 / 32768.;
+                read += 1;
+            }
+            if read == 0 {
+                break;
+            }
+            if !process(&samples)? {
+                return Ok(());
+            }
+        }
+        if running() && endpoint.live {
+            emit(Segment {
+                pcm: endpoint.pcm,
+                complete: true,
+            });
+        }
+    } else {
+        let mut failures = 0;
+        while running() {
+            let result = (|| -> Result<()> {
+                let mic = microphone(cfg)?;
+                state("Escuchando");
+                let mut raw = [0u8; FRAME * 2];
+                while running() {
+                    mic.read(&mut raw)
+                        .map_err(|e| anyhow::anyhow!("Captura interrumpida: {e}"))?;
+                    failures = 0;
+                    for (s, b) in samples.iter_mut().zip(raw.as_chunks::<2>().0) {
+                        *s = i16::from_ne_bytes([b[0], b[1]]) as f32 / 32768.;
+                    }
+                    if !process(&samples)? {
+                        return Ok(());
+                    }
+                }
+                Ok(())
+            })();
+            if result.is_ok() {
+                return result;
+            }
+            failures += 1;
+            if failures >= 3 {
+                return result;
+            }
+            state("Reconectando micrófono");
+            for _ in 0..10 {
+                if !running() {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(75));
+            }
+        }
+    }
+    Ok(())
+}
+#[cfg(feature = "desktop")]
+pub fn sources() -> Vec<String> {
+    use libpulse_binding::{
+        callbacks::ListResult,
+        context::{Context, FlagSet, State},
+        mainloop::standard::Mainloop,
+    };
+    use std::{cell::RefCell, rc::Rc, time::Instant};
+    let defaults = vec!["default".to_string()];
+    let Some(mut mainloop) = Mainloop::new() else {
+        return defaults;
+    };
+    let Some(mut ctx) = Context::new(&mainloop, "Subtítulos en vivo") else {
+        return defaults;
+    };
+    if ctx.connect(None, FlagSet::NOAUTOSPAWN, None).is_err() {
+        return defaults;
+    }
+    let start = Instant::now();
+    while !matches!(ctx.get_state(), State::Ready) {
+        if matches!(ctx.get_state(), State::Failed | State::Terminated)
+            || start.elapsed() > Duration::from_secs(2)
+        {
+            return defaults;
+        }
+        mainloop.iterate(false);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let devices = Rc::new(RefCell::new(defaults));
+    let found = devices.clone();
+    let op = ctx.introspect().get_source_info_list(move |item| {
+        if let ListResult::Item(source) = item {
+            if let Some(name) = &source.name {
+                found.borrow_mut().push(name.to_string());
+            }
+        }
+    });
+    while op.get_state() == libpulse_binding::operation::State::Running
+        && start.elapsed() < Duration::from_secs(3)
+    {
+        mainloop.iterate(false);
+        thread::sleep(Duration::from_millis(10));
+    }
+    ctx.disconnect();
+    let list = devices.borrow().clone();
+    list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn no_silence_and_one_final() {
+        let mut v = Endpoint::default();
+        let frame = [0.; FRAME];
+        for _ in 0..100 {
+            assert!(v.push(&frame, 0., None).is_none());
+        }
+        assert!(v.pcm.len() <= 6 * FRAME);
+        assert!(v.push(&frame, 0.8, Some(200)).is_some());
+        for _ in 0..12 {
+            assert!(v.push(&frame, 0., None).is_none());
+        }
+        assert!(v.push(&frame, 0., None).unwrap().complete);
+        assert!(!v.live);
+    }
+}

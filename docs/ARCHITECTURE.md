@@ -10,9 +10,10 @@ flowchart LR
     Backend --> X11[X11]
     Backend --> WL[Wayland]
     Backend --> GN[GNOME integration]
-    Audio[Microphone] --> ASR[Fluid Captions engine]
+    Audio[PulseAudio or WAV] --> VAD[Silero VAD ONNX]
+    VAD --> ASR[Fluid Speech Pro ONNX]
     ASR --> Route[Language routing]
-    Route --> MT[ES/EN worker]
+    Route --> MT[Marian ONNX worker]
     Route --> CAP
     MT --> CAP
 ```
@@ -27,7 +28,7 @@ flowchart LR
 | overlay-wayland | Registry discovery, layer surfaces, SHM pools, configure and output lifecycle |
 | subtitle-overlay | Unified public API, backend selection and lifecycle |
 | overlay-ffi | C ABI and ownership documentation |
-| examples/live-captions | Audio acquisition, service adapter, routing, translation and presentation |
+| examples/live-captions | GTK4, audio acquisition, ONNX sessions, routing, translation and presentation |
 | integrations/gnome-shell | Optional compositor-owned passive text adapter |
 
 Core and rendering crates should build without either display backend. Use Cargo features for X11, Wayland, and optional FFI. Keep process endpoints, recognizer, translation weights and D-Bus GNOME integration outside the core.
@@ -44,4 +45,4 @@ Use monotonic time for display expiry. Never compare audio device elapsed second
 
 Bound image allocations, queue length, active captions, text size and glyph caches. Use checked arithmetic for dimensions and strides. Avoid holding a native buffer while another component writes it. Handle repeated configure and disconnect during teardown. The library provides no input listeners for user events. Only display lifecycle and presentation events are consumed.
 
-The advanced example supervises optional subprocesses independently. ASR or MT failure must not kill the renderer or prevent delivery of original text.
+The Rust client uses separate audio, recognition and translation threads. They communicate through bounded queues. GTK stays on the main thread. Each capture generation owns an event receiver, so replacing a session disconnects stale responses. Model downloads run only on explicit preparation. The tray uses StatusNotifierItem over D-Bus.

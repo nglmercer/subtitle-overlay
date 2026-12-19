@@ -1,0 +1,256 @@
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+use subtitle_overlay::{
+    BackendPreference, Caption, CaptionStyle, OutputTarget, Overflow, Overlay, Placement, Span,
+};
+
+pub fn data() -> PathBuf {
+    env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".local/share")
+        })
+        .join("subtitle-overlay")
+}
+pub fn path() -> PathBuf {
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config"))
+        .join("subtitle-overlay/config.toml")
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub mic: String,
+    pub mode: String,
+    pub model: String,
+    pub models: PathBuf,
+    pub partials: bool,
+    pub partial_ms: u64,
+    pub backend: String,
+    pub monitor: String,
+    pub placement: Placement,
+    pub ttl_ms: u64,
+    pub margin: u32,
+    pub max_width: u32,
+    pub max_lines: u32,
+    pub family: String,
+    pub font_size: f32,
+    pub outline_width: u32,
+    pub foreground: String,
+    pub translation_color: String,
+}
+impl Default for Config {
+    fn default() -> Self {
+        let models = env::var_os("SUBTITLE_MODELS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let installed = data().join("models");
+                if installed.is_dir() {
+                    return installed;
+                }
+                if let Ok(exe) = std::env::current_exe() {
+                    if let Some(repo) = exe
+                        .ancestors()
+                        .find(|p| p.ends_with("target"))
+                        .and_then(Path::parent)
+                    {
+                        let local = repo.join("models");
+                        if local.is_dir()
+                            && repo.join("examples/live-captions/Cargo.toml").is_file()
+                        {
+                            return local;
+                        }
+                    }
+                }
+                installed
+            });
+        Self {
+            mic: "default".into(),
+            mode: "bilingual".into(),
+            model: "tiny".into(),
+            models,
+            partials: true,
+            partial_ms: 1800,
+            backend: "auto".into(),
+            monitor: "all".into(),
+            placement: Placement::BottomCenter,
+            ttl_ms: 5000,
+            margin: 48,
+            max_width: 1200,
+            max_lines: 4,
+            family: String::new(),
+            font_size: 32.,
+            outline_width: 2,
+            foreground: "#ffffff".into(),
+            translation_color: "#91e7ff".into(),
+        }
+    }
+}
+fn color(s: &str) -> Result<u32> {
+    ensure!(
+        s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit()),
+        "Color esperado #RRGGBB"
+    );
+    Ok(0xff000000 | u32::from_str_radix(&s[1..], 16)?)
+}
+impl Config {
+    pub fn load(path: &Path) -> Result<Self> {
+        let bytes = match fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e.into()),
+        };
+        Self::parse(&bytes)
+    }
+    pub fn parse(bytes: &str) -> Result<Self> {
+        let mut table: toml::Table = toml::from_str(bytes)?;
+        // Obsolete service and provisional prefix controls from the first desktop client.
+        for field in ["fluid_dir", "translate_stable_prefix"] {
+            table.remove(field);
+        }
+        let mut c: Self = table.try_into()?;
+        if let Ok(rest) = c.models.strip_prefix("~") {
+            c.models = PathBuf::from(env::var_os("HOME").context("HOME")?).join(rest);
+        }
+        c.validate()?;
+        Ok(c)
+    }
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            matches!(self.model.as_str(), "tiny" | "small" | "base"),
+            "Modelo no válido"
+        );
+        ensure!(
+            matches!(self.mode.as_str(), "original" | "translation" | "bilingual"),
+            "Modo no válido"
+        );
+        ensure!(
+            matches!(self.backend.as_str(), "auto" | "x11" | "wayland" | "gnome"),
+            "Backend no válido"
+        );
+        ensure!(
+            (200..=5000).contains(&self.partial_ms) && (300..=60000).contains(&self.ttl_ms),
+            "Duración no válida"
+        );
+        ensure!(
+            !self.monitor.trim().is_empty()
+                && !self.mic.trim().is_empty()
+                && !self.mic.contains('\0')
+                && self.models.is_absolute(),
+            "Revisa pantalla, micrófono y ruta absoluta de los modelos"
+        );
+        color(&self.translation_color)?;
+        self.style()?.validate()?;
+        Ok(())
+    }
+    #[cfg(any(test, feature = "desktop"))]
+    pub fn save(&self, path: &Path) -> Result<()> {
+        use std::io::Write;
+        self.validate()?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::create_dir_all(parent)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+        tmp.write_all(toml::to_string_pretty(self)?.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(path)?;
+        Ok(())
+    }
+    pub fn style(&self) -> Result<CaptionStyle> {
+        Ok(CaptionStyle {
+            font_size: self.font_size,
+            min_font_size: self.font_size.min(14.),
+            family: self.family.clone(),
+            margin: self.margin,
+            foreground: color(&self.foreground)?,
+            outline_width: self.outline_width,
+            max_width: self.max_width,
+            max_lines: self.max_lines,
+            overflow: Overflow::Shrink,
+            ..Default::default()
+        })
+    }
+    pub fn overlay(&self) -> Result<Overlay> {
+        let backend = match self.backend.as_str() {
+            "x11" => BackendPreference::X11,
+            "wayland" => BackendPreference::Wayland,
+            "gnome" => BackendPreference::Gnome,
+            _ => BackendPreference::Auto,
+        };
+        let target = if self.monitor == "all" {
+            OutputTarget::All
+        } else {
+            OutputTarget::Name(self.monitor.clone())
+        };
+        Ok(Overlay::builder()
+            .backend(backend)
+            .target(target)
+            .style(self.style()?)
+            .build()?)
+    }
+    pub fn caption(
+        &self,
+        id: &str,
+        original: &str,
+        translated: Option<&str>,
+        ttl: Duration,
+    ) -> Result<Caption> {
+        let mut caption = Caption::new(id, original).ttl(ttl);
+        caption.placement = self.placement;
+        if let Some(t) = translated.filter(|v| !v.trim().is_empty() && self.mode != "original") {
+            if self.mode == "translation" {
+                caption.text.clear()
+            } else {
+                caption.text.push('\n')
+            }
+            let start = caption.text.len();
+            caption.text.push_str(t);
+            caption.spans.push(Span {
+                start,
+                end: caption.text.len(),
+                color: color(&self.translation_color)?,
+            });
+        }
+        Ok(caption)
+    }
+    #[cfg(feature = "desktop")]
+    pub fn needs_restart(&self, other: &Self) -> bool {
+        self.mic != other.mic
+            || self.models != other.models
+            || self.model != other.model
+            || self.mode != other.mode
+            || self.partials != other.partials
+            || self.partial_ms != other.partial_ms
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn config_roundtrip() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let p = d.path().join("cfg.toml");
+        let mut c = Config::default();
+        c.save(&p)?;
+        assert_eq!(Config::load(&p)?, c);
+        c.foreground = "bad".into();
+        assert!(c.save(&p).is_err());
+        assert_eq!(Config::load(&p)?, Config::default());
+        assert!(Config::parse("model='../../foo'").is_err());
+        Ok(())
+    }
+    #[test]
+    fn unicode() -> Result<()> {
+        let c = Config::default().caption("1", "¡Hola!", Some("Hello"), Duration::from_secs(1))?;
+        assert_eq!(&c.text[c.spans[0].start..], "Hello");
+        Ok(())
+    }
+}
