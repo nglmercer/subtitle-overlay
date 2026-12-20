@@ -10,7 +10,7 @@ pub const SAMPLE: (&str, &str) = ("Buenos días a todos.", "Good morning, everyo
 
 struct Row {
     key: u64,
-    label: Option<String>,
+    profile: String,
     text: String,
     translation: Option<String>,
     since: Instant,
@@ -58,17 +58,18 @@ impl Display {
         self.paint(cfg)
     }
     #[cfg(feature = "desktop")]
-    pub fn latest(&self, cfg: &Config) -> Option<(String, Option<String>)> {
+    pub fn latest(&self, cfg: &Config) -> Option<(String, Option<String>, String)> {
         self.rows
             .iter()
             .rev()
             .find(|r| r.visible(cfg) && !r.remaining(cfg).is_zero())
             .map(|row| {
                 (
-                    self.labeled(row.key, &row.text),
+                    self.labeled(cfg, row.key, &row.text),
                     row.translation
                         .as_deref()
-                        .map(|text| self.labeled(row.key, text)),
+                        .map(|text| self.labeled(cfg, row.key, text)),
+                    row.profile.clone(),
                 )
             })
     }
@@ -81,11 +82,14 @@ impl Display {
             .unwrap_or_default()
     }
     pub fn preview(&mut self, cfg: &Config) -> Result<()> {
+        self.preview_profile(cfg, "")
+    }
+    pub fn preview_profile(&mut self, cfg: &Config, profile: &str) -> Result<()> {
         self.apply(cfg, true)?;
         self.rows.clear();
         self.rows.push_back(Row {
             key: 0,
-            label: None,
+            profile: profile.to_owned(),
             pending: false,
             text: SAMPLE.0.into(),
             translation: Some(SAMPLE.1.into()),
@@ -115,18 +119,14 @@ impl Display {
                         row.key != *key
                     }
                 });
-                let label = if self.early.as_ref().is_some_and(|(id, _)| id == key) {
-                    self.early.take().map(|(_, label)| label)
-                } else if both && cfg.origin(*key) == "mic" {
-                    Some(cfg.input.mic_label.clone())
-                } else if cfg.origin(*key) == "system" {
-                    Some(cfg.input.system_label.clone())
+                let profile = if self.early.as_ref().is_some_and(|(id, _)| id == key) {
+                    self.early.take().unwrap().1
                 } else {
-                    None
+                    cfg.origin(*key).to_owned()
                 };
                 self.rows.push_back(Row {
                     key: *key,
-                    label,
+                    profile,
                     pending: !done || route.is_some(),
                     text: text.clone(),
                     translation: None,
@@ -140,11 +140,12 @@ impl Display {
                 }
             }
             Event::Speaker(key, label) => {
+                let profile = format!("speaker:{label}");
                 if let Some(row) = self.rows.iter_mut().find(|r| r.key == *key) {
-                    row.label = Some(label.clone());
+                    row.profile = profile.clone();
                 }
                 // A partial can still be visible when the embedding beats final ASR.
-                self.early = Some((*key, label.clone()));
+                self.early = Some((*key, profile));
             }
             Event::Translated(key, _) | Event::Fallback(key) => {
                 if let Some(row) = self
@@ -166,16 +167,15 @@ impl Display {
         }
         self.paint(cfg)
     }
-    pub fn labeled(&self, key: u64, text: &str) -> String {
-        match self
-            .rows
+    pub fn profile(&self, key: u64) -> Option<&str> {
+        self.rows
             .iter()
             .find(|row| row.key == key)
-            .and_then(|row| row.label.as_ref())
-        {
-            Some(label) => format!("{label}: {text}"),
-            None => text.to_owned(),
-        }
+            .map(|row| row.profile.as_str())
+    }
+    pub fn labeled(&self, cfg: &Config, key: u64, text: &str) -> String {
+        cfg.voice_style(self.profile(key).unwrap_or_else(|| cfg.origin(key)))
+            .prefix(text)
     }
     fn paint(&mut self, cfg: &Config) -> Result<()> {
         if let Some(overlay) = &self.overlay {
@@ -193,12 +193,13 @@ impl Display {
                 let ttl = row.remaining(cfg);
                 if !ttl.is_zero() {
                     overlay.upsert(
-                        cfg.caption(
+                        cfg.voice_caption(
+                            &row.profile,
                             &row.key.to_string(),
-                            &self.labeled(row.key, &row.text),
+                            &self.labeled(cfg, row.key, &row.text),
                             row.translation
                                 .as_deref()
-                                .map(|text| self.labeled(row.key, text))
+                                .map(|text| self.labeled(cfg, row.key, text))
                                 .as_deref(),
                             ttl,
                         )?,
@@ -221,15 +222,15 @@ mod tests {
         d.update(&cfg, &Event::Original(2, "two".into(), false, None))?;
         d.update(&cfg, &Event::Speaker(2, "Ana".into()))?;
         d.update(&cfg, &Event::Original(2, "two".into(), true, Some("en-es")))?;
-        assert_eq!(d.labeled(1, "one"), "You: one");
-        assert_eq!(d.labeled(2, "two"), "Ana: two");
+        assert_eq!(d.labeled(&cfg, 1, "one"), "You: one");
+        assert_eq!(d.labeled(&cfg, 2, "two"), "Ana: two");
         d.update(&cfg, &Event::Original(4, "four".into(), true, None))?;
         d.update(&cfg, &Event::Translated(2, "dos".into()))?;
         assert_eq!(d.rows.len(), 2);
-        assert_eq!(d.labeled(4, "four"), "Remote: four");
+        assert_eq!(d.labeled(&cfg, 4, "four"), "Remote: four");
         d.update(&cfg, &Event::Speaker(4, "Bob".into()))?;
-        assert_eq!(d.labeled(4, "four"), "Bob: four");
-        assert_eq!(d.labeled(1, "one"), "You: one");
+        assert_eq!(d.labeled(&cfg, 4, "four"), "Bob: four");
+        assert_eq!(d.labeled(&cfg, 1, "one"), "You: one");
         Ok(())
     }
 

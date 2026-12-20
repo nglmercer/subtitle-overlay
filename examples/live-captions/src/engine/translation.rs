@@ -82,6 +82,7 @@ pub(super) fn serve(
             continue;
         }
         if Instant::now() >= req.deadline {
+            let _ = tx.send(Event::Fallback(req.id));
             continue;
         }
         if let Some((direction, model)) = pair.iter_mut().find(|(d, _)| *d == req.direction) {

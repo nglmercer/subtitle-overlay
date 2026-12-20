@@ -42,3 +42,10 @@
 .config-page colorbutton button {padding: 3px 5px;}
 .config-page colorbutton colorswatch {min-width: 32px; min-height: 22px; border-radius: 5px;}
 .config-page switch:checked {background-color: #178a7f;}
+.config-page .profile-row {
+    background: alpha(currentColor, 0.035);
+    border: 1px solid alpha(currentColor, 0.09);
+    border-radius: 10px;
+    padding: 8px 12px;
+}
+.config-page .profile-row button {min-height: 24px; padding: 4px 10px;}

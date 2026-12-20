@@ -256,6 +256,8 @@ fn main() -> Result<()> {
                 display::Display::new(&cfg)?
             };
             let session = Session::start(cfg.clone(), file);
+            // A queued translation can outlive its two-row overlay entry.
+            let mut pending_profiles = std::collections::HashMap::new();
             for event in &session.rx {
                 screen.update(&cfg, &event)?;
                 match event {
@@ -279,7 +281,16 @@ fn main() -> Result<()> {
                             );
                         }
                         if dump {
-                            println!("{}", screen.labeled(id, &text));
+                            println!("{}", screen.labeled(&cfg, id, &text));
+                            if done && route.is_some() {
+                                pending_profiles.insert(
+                                    id,
+                                    screen
+                                        .profile(id)
+                                        .unwrap_or_else(|| cfg.origin(id))
+                                        .to_owned(),
+                                );
+                            }
                         }
                     }
                     Event::Translated(id, text) => {
@@ -287,17 +298,25 @@ fn main() -> Result<()> {
                             println!("{}", serde_json::json!({"id":id,"translated":true}));
                         }
                         if dump {
-                            println!("{}", screen.labeled(id, &text));
+                            let profile = pending_profiles
+                                .remove(&id)
+                                .unwrap_or_else(|| cfg.origin(id).to_owned());
+                            println!("{}", cfg.voice_style(&profile).prefix(&text));
                         }
                     }
                     Event::Speaker(id, label) => {
+                        if let Some(profile) = pending_profiles.get_mut(&id) {
+                            *profile = format!("speaker:{label}");
+                        }
                         if metrics && !dump {
                             println!("{}", serde_json::json!({"id":id,"speaker_resolved":true}));
                         } else if dump && metrics {
                             println!("{}", serde_json::json!({"id":id,"speaker":label}));
                         }
                     }
-                    Event::Fallback(_) => {}
+                    Event::Fallback(id) => {
+                        pending_profiles.remove(&id);
+                    }
                     Event::End(r) => {
                         r?;
                         if !headless {

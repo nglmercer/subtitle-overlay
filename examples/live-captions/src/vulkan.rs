@@ -5,7 +5,7 @@ use anyhow::{ensure, Context, Result};
 use std::{
     env,
     ffi::{c_char, c_void, CStr, CString},
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::{
         fd::{AsFd, OwnedFd},
         unix::net::UnixStream,
@@ -67,7 +67,7 @@ impl Worker {
         let (wire, child_socket) = UnixStream::pair()?;
         wire.set_read_timeout(Some(Duration::from_secs(20)))?;
         wire.set_write_timeout(Some(Duration::from_secs(5)))?;
-        let child = Command::new(env::current_exe()?)
+        let mut child = Command::new(env::current_exe()?)
             .arg("--fluid-vulkan-worker")
             .env("FLUID_DIR", root)
             .env("PARAKEET_DEVICE", "Vulkan0")
@@ -75,7 +75,23 @@ impl Worker {
             .env("LD_LIBRARY_PATH", lib)
             .stdin(Stdio::from(OwnedFd::from(child_socket)))
             .stdout(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
+        let stderr = child.stderr.take().unwrap();
+        let verbose = env::var_os("FLUID_VERBOSE").is_some();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                let text = String::from_utf8_lossy(&line);
+                let info = text.starts_with("[parakeet] pk::Backend using device: ")
+                    || text.strip_prefix("ggml_vulkan: ").is_some_and(|msg| {
+                        msg.starts_with("Found ")
+                            || (msg.contains(" | uma:") && msg.starts_with(char::is_numeric))
+                    });
+                if verbose || !info {
+                    eprintln!("{text}");
+                }
+            }
+        });
         let mut worker = Self { child, wire };
         let mut ready = [0; 4];
         worker

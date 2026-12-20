@@ -37,7 +37,7 @@ The desktop can retain an initialized engine for 20 seconds after capture stops.
 
 ## Remote speakers
 
-Select **System audio** or **Microphone + System audio**, enable **Identify remote speakers** and use **Prepare & save**. The CLI equivalents are
+Select **System or app audio** or **Microphone + system or app**, enable **Identify remote speakers** and use **Prepare & save**. The CLI equivalents are
 
 ```sh
 target/release/live-captions prepare --source system --diarize --mode original
@@ -45,7 +45,7 @@ target/release/live-captions verify --source system --diarize --mode original
 target/release/live-captions --source both --diarize --mode original
 ```
 
-The manifest pins the 26,485,264-byte [3D-Speaker English VoxCeleb ERes2Net model](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx) at `onnx/speaker.onnx`. The Rust front end converts 16 kHz samples to 80 log mel bands with utterance mean subtraction. ONNX Runtime uses CPU to produce one normalized 192-dimensional vector per completed remote segment. For segments longer than two seconds it uses the central two seconds to bound CPU work. Enrollment uses the entire reference up to five seconds. The closest centroid above or at `diarization.similarity_threshold` (default 0.6) receives the segment. Lower values group more voices together. The same threshold applies to enrolled names. After 30 minutes of inactivity a centroid expires. At `diarization.max_speakers` (default 8), a new voice replaces the least recently used centroid.
+The manifest pins the 26,485,264-byte [3D-Speaker English VoxCeleb ERes2Net model](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx) at `onnx/speaker.onnx`. The Rust front end converts 16 kHz samples to 80 log mel bands with utterance mean subtraction. ONNX Runtime uses CPU to produce one normalized 192-dimensional vector per completed remote segment. For segments longer than two seconds it uses the central two seconds to bound CPU work. Enrollment uses the entire reference up to five seconds. The similarity score averages cosine similarity to the centroid and the best match among that centroid and up to four recent samples. The closest match meeting `diarization.similarity_threshold` (default 0.6) wins. When no match qualifies, a segment shorter than 1.25 seconds including padding, or one reaching 80% of the threshold for the last voice, can continue the preceding turn within eight seconds. These uncertain assignments leave the centroid unchanged. Brief replies from a different person may inherit the preceding name. A limit of one keeps a single identity for a presenter. Lower values group more voices together. The same threshold applies to enrolled names. After 30 minutes of inactivity a centroid expires. At `diarization.max_speakers` (default 8), a new voice replaces the least recently used centroid.
 
 ### Enrollment
 

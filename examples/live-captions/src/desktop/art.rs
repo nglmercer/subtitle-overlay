@@ -122,6 +122,21 @@ pub fn section_icon(page: super::Page) -> gtk::DrawingArea {
                 line(11., 9., 18., 9.);
                 line(14.5, 9., 14.5, 17.);
             }
+            Page::Speakers => {
+                ctx.arc(8., 6., 3., 0., TAU);
+                ctx.new_sub_path();
+                ctx.arc(8., 17., 6., PI, TAU);
+                ctx.new_sub_path();
+                ctx.arc(13., 6., 3., -PI / 2., PI / 2.);
+                ctx.new_sub_path();
+                ctx.arc(13., 17., 5., -PI / 2., 0.);
+            }
+            Page::Recognition => {
+                ctx.arc(10., 10., 8., 0., TAU);
+                for (x, height) in [(6., 1.5), (10., 4.), (14., 2.)] {
+                    line(x, 10. - height, x, 10. + height);
+                }
+            }
             Page::Models => {
                 ctx.move_to(10., 2.);
                 for (x, y) in [(18., 6.), (10., 10.), (2., 6.)] {

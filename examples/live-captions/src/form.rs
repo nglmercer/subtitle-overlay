@@ -10,6 +10,7 @@ use std::{
 use subtitle_overlay::Placement;
 
 mod fields;
+mod profiles;
 use fields::*;
 
 const MODES: [&str; 3] = ["bilingual", "original", "translation"];
@@ -22,10 +23,17 @@ const POSITIONS: [Placement; 3] = [
 pub struct Form {
     pub widget: gtk::Stack,
     edited: Rc<Cell<Option<Instant>>>,
+    profiles: Rc<profiles::Profiles>,
     mode: [gtk::ToggleButton; 3],
     source: gtk::ComboBoxText,
     system: gtk::ComboBoxText,
+    pub refresh_audio: gtk::Button,
     diarize: gtk::CheckButton,
+    pub enroll: gtk::Button,
+    pub enroll_name: gtk::Entry,
+    pub enroll_source: gtk::ComboBoxText,
+    threshold: gtk::SpinButton,
+    limit: gtk::SpinButton,
     mic: gtk::ComboBoxText,
     noise_reduction: gtk::ComboBoxText,
     model: gtk::ComboBoxText,
@@ -75,19 +83,45 @@ impl Form {
             tr("Choose input", "Elegir entrada"),
             &[
                 ("mic", tr("Microphone", "Micrófono")),
-                ("system", tr("System audio", "Audio del sistema")),
+                (
+                    "system",
+                    tr("System or app audio", "Audio del sistema o app"),
+                ),
                 (
                     "both",
-                    tr("Microphone + System audio", "Micrófono + Audio del sistema"),
+                    tr("Microphone + system or app", "Micrófono + sistema o app"),
                 ),
             ],
         );
-        let system = editable(&inputs, tr("System output", "Salida del sistema"));
+        let system = editable(&inputs, tr("Output or application", "Salida o aplicación"));
+        let icon = gtk::CellRendererPixbuf::new();
+        system.pack_start(&icon, false);
+        system.reorder(&icon, 0);
+        system.add_attribute(&icon, "gicon", 2);
+        system.connect_changed(|combo| {
+            let active = combo
+                .active_iter()
+                .and_then(|iter| combo.model()?.get::<Option<gtk::gio::Icon>>(&iter, 2));
+            entry(combo).set_icon_from_gicon(gtk::EntryIconPosition::Primary, active.as_ref());
+        });
         let diarize = gtk::CheckButton::with_label(tr(
             "Identify remote speakers",
             "Identificar hablantes remotos",
         ));
-        voice.append(&diarize);
+        let controls = Panel::new(Horizontal, 12);
+        diarize.set_hexpand(true);
+        controls.append(&diarize);
+        let refresh_audio =
+            gtk::Button::with_label(tr("Refresh applications", "Actualizar aplicaciones"));
+        controls.append(&refresh_audio);
+        voice.append(&controls);
+        hint(
+            &voice,
+            tr(
+                "Play audio in the app, refresh the list and choose its stream under Output or application.",
+                "Reproduce audio en la app, actualiza la lista y elige su audio en Salida o aplicación."
+            )
+        );
         let sources = columns(&voice);
         let mic = editable(&sources, tr("Microphone", "Micrófono"));
         let output = system.clone();
@@ -195,8 +229,94 @@ impl Form {
             "La duración automática usa 15 caracteres por segundo y el texto más largo en modo bilingüe. Prueba con Alt+P.",
         ));
 
-        let text = page(&widget, "text");
-        let typeface = columns(&text);
+        let recognition = page(&widget, "recognition");
+        let detect = gtk::CheckButton::with_label(tr(
+            "Identify remote speakers",
+            "Identificar hablantes remotos",
+        ));
+        diarize
+            .bind_property("active", &detect, "active")
+            .bidirectional()
+            .sync_create()
+            .build();
+        diarize
+            .bind_property("sensitive", &detect, "sensitive")
+            .sync_create()
+            .build();
+        recognition.append(&detect);
+        hint(&recognition,tr("Choose system or application audio in Voice first. Use a limit of 1 for one presenter.","Primero elige audio del sistema o de una app en Voz. Para un solo presentador, usa un límite de 1."));
+        let tuning = columns(&recognition);
+        let limit = stepper(
+            &tuning,
+            tr("Active speakers", "Hablantes activos"),
+            1,
+            10000,
+            1,
+        );
+        let threshold = gtk::SpinButton::with_range(0., 1., 0.01);
+        threshold.set_digits(3);
+        threshold.set_numeric(true);
+        field(
+            &tuning,
+            tr("Similarity threshold", "Umbral de similitud"),
+            &threshold,
+        );
+        hint(&recognition,tr("Lower the threshold to group variations of one voice. Raise it if different voices share a label. Default: 0.60.","Baja el umbral si una voz aparece con varios nombres. Súbelo si se confunden dos voces. Valor inicial de 0,60."));
+        let presets = Panel::new(Horizontal, 8);
+        for (name, count, similarity) in [
+            (tr("One voice", "Una voz"), 1, 0.6),
+            (tr("Conversation", "Conversación"), 2, 0.55),
+            (tr("Group", "Grupo"), 8, 0.6),
+        ] {
+            let preset = gtk::Button::with_label(name);
+            let voices = limit.clone();
+            let score = threshold.clone();
+            let active = detect.clone();
+            preset.connect_clicked(move |_| {
+                if active.is_sensitive() {
+                    active.set_active(true);
+                }
+                voices.set_value(count as f64);
+                score.set_value(similarity);
+            });
+            presets.append(&preset);
+        }
+        recognition.append(&presets);
+        recognition.append(&gtk::Separator::new(Horizontal));
+        let registration = columns(&recognition);
+        let enroll_name = gtk::Entry::new();
+        enroll_name.set_placeholder_text(Some(tr("Person’s name", "Nombre de la persona")));
+        field(
+            &registration,
+            tr("Register a voice", "Registrar una voz"),
+            &enroll_name,
+        );
+        let enroll_source = choice(
+            &registration,
+            tr("Record from", "Grabar desde"),
+            &[
+                (
+                    "system",
+                    tr("Selected output or app", "Salida o app seleccionada"),
+                ),
+                ("mic", tr("Selected microphone", "Micrófono seleccionado")),
+            ],
+        );
+        enroll_source.set_active(Some(0));
+        let enroll = gtk::Button::with_label(tr(
+            "Record 5 s and save settings",
+            "Grabar 5 s y guardar ajustes",
+        ));
+        enroll.set_halign(gtk::Align::Start);
+        recognition.append(&enroll);
+        hint(&recognition,tr(
+            "Prepare the speaker model first. Record one voice with consent. Only the voice vector is saved locally.",
+            "Prepara primero el modelo de hablantes. Graba una sola voz con permiso. Solo se guarda el vector de voz localmente.",
+        ));
+        let edited = Rc::new(Cell::new(None));
+        let profiles = profiles::Profiles::new(&page(&widget, "speakers"), edited.clone());
+        let text = &page(&widget, "text");
+        let typeface = columns(text);
         let family = editable(&typeface, tr("Font", "Tipografía"));
         entry(&family).set_placeholder_text(Some(tr("System font", "Del sistema")));
         let mut fonts = widget.pango_context().list_families();
@@ -206,14 +326,14 @@ impl Form {
         }
         let font_size = stepper(&typeface, tr("Size (px)", "Tamaño (px)"), 6, 160, 1);
         font_size.set_digits(1);
-        let colors = columns(&text);
+        let colors = columns(text);
         let foreground = color(&colors, tr("Original color", "Color original"));
         let translation_color = color(&colors, tr("Translation color", "Color de traducción"));
-        let style = columns(&text);
+        let style = columns(text);
         let outline_width = stepper(&style, tr("Outline (px)", "Contorno (px)"), 0, 8, 1);
         let max_lines = stepper(&style, tr("Max lines", "Máximo de líneas"), 1, 16, 1);
         hint(
-            &text,
+            text,
             tr(
                 "Choose a swatch or enter a hex color such as #91E7FF.",
                 "Pulsa una muestra o escribe un color hexadecimal como #91E7FF.",
@@ -223,11 +343,18 @@ impl Form {
         let models = directory(&page(&widget, "models"));
         let form = Self {
             widget,
-            edited: Rc::new(Cell::new(None)),
+            edited,
+            profiles,
             mode,
             source,
             system,
+            refresh_audio,
             diarize,
+            enroll,
+            enroll_name,
+            enroll_source,
+            threshold,
+            limit,
             mic,
             noise_reduction,
             model,
@@ -252,7 +379,7 @@ impl Form {
             max_lines,
             models,
         };
-        form.choices("mic", &[]);
+        form.audio_choices(&Default::default());
         form.choices("monitor", &[]);
         form.watch();
         form
@@ -264,6 +391,8 @@ impl Form {
             button.connect_toggled(move |_| edits.set(Some(Instant::now())));
         }
         for combo in [
+            &self.profiles.target,
+            &self.profiles.position,
             &self.source,
             &self.system,
             &self.mic,
@@ -276,13 +405,24 @@ impl Form {
             let edits = self.edited.clone();
             combo.connect_changed(move |_| edits.set(Some(Instant::now())));
         }
-        for input in [&self.foreground, &self.translation_color, &self.models] {
+        for input in [
+            &self.profiles.name,
+            &self.profiles.original,
+            &self.profiles.translated,
+            &self.foreground,
+            &self.translation_color,
+            &self.models,
+        ] {
             let edits = self.edited.clone();
             input.connect_changed(move |_| edits.set(Some(Instant::now())));
         }
         for spin in self.numbers() {
             let edits = self.edited.clone();
             spin.connect_changed(move |_| edits.set(Some(Instant::now())));
+        }
+        for toggle in [&self.profiles.master, &self.profiles.prefix] {
+            let edits = self.edited.clone();
+            toggle.connect_toggled(move |_| edits.set(Some(Instant::now())));
         }
         let edits = self.edited.clone();
         self.diarize
@@ -295,7 +435,7 @@ impl Form {
             .connect_active_notify(move |_| edits.set(Some(Instant::now())));
     }
 
-    fn numbers(&self) -> [&gtk::SpinButton; 9] {
+    fn numbers(&self) -> [&gtk::SpinButton; 12] {
         [
             &self.partial_ms,
             &self.margin,
@@ -303,6 +443,9 @@ impl Form {
             &self.ttl_ms,
             &self.min_duration_ms,
             &self.max_duration_ms,
+            &self.limit,
+            &self.threshold,
+            &self.profiles.size,
             &self.font_size,
             &self.outline_width,
             &self.max_lines,
@@ -356,12 +499,44 @@ impl Form {
         });
     }
 
-    pub fn choices(&self, key: &str, list: &[String]) {
-        if key == "mic" {
-            self.choices("system", list);
+    pub fn audio_choices(&self, sources: &crate::audio::Sources) {
+        self.choices("mic", &sources.devices);
+        let pending = self.edited.get();
+        let current = value(&self.system);
+        let model = gtk::ListStore::new(&[
+            String::static_type(),
+            String::static_type(),
+            gtk::gio::Icon::static_type(),
+        ]);
+        let add = |id: &str, name: &str, icon: &str| {
+            let icon = gtk::gio::Icon::for_string(icon).ok();
+            model.insert_with_values(None, &[(0, &name), (1, &id), (2, &icon)]);
+        };
+        add(
+            "default",
+            tr("Default system audio", "Audio del sistema predeterminado"),
+            "audio-speakers-symbolic",
+        );
+        for app in &sources.applications {
+            add(&app.id, &app.name, &app.icon);
         }
+        for device in sources
+            .devices
+            .iter()
+            .filter(|name| name.ends_with(".monitor"))
+        {
+            add(
+                device,
+                device.trim_end_matches(".monitor"),
+                "audio-card-symbolic",
+            );
+        }
+        self.system.set_model(Some(&model));
+        set_editable(&self.system, &current);
+        self.edited.set(pending);
+    }
+    pub fn choices(&self, key: &str, list: &[String]) {
         let (combo, default, label) = match key {
-            "system" => (&self.system, "default", tr("System default", "Del sistema")),
             "mic" => (&self.mic, "default", tr("System default", "Del sistema")),
             "monitor" => (
                 &self.monitor,
@@ -374,21 +549,32 @@ impl Form {
         let current = value(combo);
         combo.remove_all();
         combo.append(Some(default), label);
-        for name in list.iter().filter(|name| {
-            *name != default
-                && match key {
-                    "system" => name.ends_with(".monitor"),
-                    "mic" => !name.ends_with(".monitor"),
-                    _ => true,
-                }
-        }) {
+        for name in list
+            .iter()
+            .filter(|name| *name != default && (key != "mic" || !name.ends_with(".monitor")))
+        {
             combo.append(Some(name), name);
         }
         set_editable(combo, &current);
         self.edited.set(pending);
     }
 
+    pub fn include_speaker(&self, name: &str) {
+        self.profiles.include_speaker(name);
+    }
+    pub fn selected_profile(&self) -> String {
+        self.profiles.selected()
+    }
+    pub fn new_session(&self) {
+        self.profiles.new_session();
+    }
+    pub fn finish_profile(&self) {
+        if !self.profiles.selected().is_empty() {
+            self.profiles.finish();
+        }
+    }
     pub fn load(&self, c: &Config) {
+        self.profiles.load(c);
         for (button, mode) in self.mode.iter().zip(MODES) {
             button.set_active(c.mode == mode);
         }
@@ -398,6 +584,9 @@ impl Form {
         self.source.set_active_id(Some(&c.input.source));
         set_editable(&self.system, &c.input.system);
         self.diarize.set_active(c.diarization.enabled);
+        self.limit.set_value(c.diarization.max_speakers as f64);
+        self.threshold
+            .set_value(c.diarization.similarity_threshold.into());
         set_editable(&self.mic, &c.mic);
         self.noise_reduction.set_active_id(Some(&c.noise_reduction));
         self.model.set_active_id(Some(&c.model));
@@ -427,7 +616,7 @@ impl Form {
         if let Ok(rest) = models.strip_prefix("~") {
             models = PathBuf::from(std::env::var_os("HOME").context("HOME")?).join(rest);
         }
-        let cfg = Config {
+        let mut cfg = Config {
             input: crate::config::Input {
                 source: value(&self.source),
                 system: value(&self.system),
@@ -435,7 +624,8 @@ impl Form {
             },
             diarization: crate::config::Diarization {
                 enabled: self.diarize.is_active(),
-                ..base.diarization.clone()
+                similarity_threshold: number(&self.threshold)? as f32,
+                max_speakers: number(&self.limit)? as usize,
             },
             mode: selected(&self.mode, MODES).to_owned(),
             mic: value(&self.mic),
@@ -461,6 +651,7 @@ impl Form {
             models,
             ..base.clone()
         };
+        self.profiles.read(&mut cfg)?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -491,7 +682,14 @@ mod tests {
             };
             let form = Form::build();
             form.load(&cfg);
-            for name in ["voice", "screen", "text", "models"] {
+            for name in [
+                "voice",
+                "screen",
+                "text",
+                "models",
+                "speakers",
+                "recognition",
+            ] {
                 assert!(form.widget.child_by_name(name).is_some());
             }
             assert_eq!(entry(&form.mic).text(), tr("System default", "Del sistema"));
@@ -500,7 +698,60 @@ mod tests {
                 tr("All displays", "Todos los monitores")
             );
             assert_eq!(form.read(&cfg)?, cfg);
+            form.profiles.open(None, None);
+            assert_eq!(form.selected_profile(), "speaker:Speaker 1");
+            form.profiles.prefix.set_active(false);
+            form.profiles.name.set_text("Ana");
+            form.profiles.translated.set_text("#123456");
+            form.profiles.size.set_value(38.);
+            form.profiles.position.set_active_id(Some("top"));
+            form.profiles.finish();
+            let styled = form.read(&cfg)?;
+            let saved = Config::parse(&toml::to_string(&styled)?)?;
+            assert_eq!(saved.voice_style("speaker:Speaker 1").label, "Ana");
+            assert_eq!(saved.voice_style("speaker:Speaker 1").font_size, 38.);
+            assert_eq!(
+                saved.voice_style("speaker:Speaker 1").translation_color,
+                "#123456"
+            );
+            assert!(!saved.profiles.contains_key("mic"));
+            assert!(!cfg.needs_restart(&saved));
+            let style = saved.voice_style("speaker:Speaker 1");
+            assert_eq!(style.prefix("hola"), "hola");
+            assert_eq!(style.placement, Some(Placement::TopCenter));
+            form.profiles.master.set_active(false);
+            assert_eq!(
+                form.read(&cfg)?.voice_style("system").prefix("hola"),
+                "hola"
+            );
+            form.profiles.master.set_active(true);
+            form.profiles.open(None, Some(&style));
+            assert!(form.profiles.target.set_active_id(Some("system")));
+            form.profiles.finish();
+            assert_eq!(form.read(&cfg)?.voice_style("system").font_size, 38.);
+            form.profiles.remove("system");
+            form.profiles.remove("speaker:Speaker 1");
+            assert_eq!(form.read(&cfg)?, cfg);
             form.source.set_active_id(Some("both"));
+            let sources = crate::audio::Sources {
+                devices: vec!["speaker.monitor".into()],
+                applications: vec![crate::audio::apps::Application {
+                    id: "app:42".into(),
+                    name: "Player".into(),
+                    icon: "audio-x-generic-symbolic".into(),
+                }],
+            };
+            form.audio_choices(&sources);
+            assert!(form.system.set_active_id(Some("app:42")));
+            assert!(entry(&form.system).text().contains("Player"));
+            form.audio_choices(&sources);
+            let selected = form.read(&cfg)?;
+            assert_eq!(selected.input.system, "app:42");
+            assert_eq!(selected.input.source, "both");
+            form.audio_choices(&Default::default());
+            assert_eq!(form.read(&cfg)?.input.system, "app:42");
+            form.audio_choices(&sources);
+            assert_eq!(form.system.active_id().as_deref(), Some("app:42"));
             form.diarize.set_active(true);
             entry(&form.system).set_text("speaker.monitor");
             entry(&form.mic).set_text("virtual.monitor");

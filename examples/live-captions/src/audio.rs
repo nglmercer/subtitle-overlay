@@ -12,6 +12,8 @@ use ort::{
 };
 use std::{path::Path, thread, time::Duration};
 
+#[cfg(feature = "desktop")]
+pub mod apps;
 mod input;
 mod noise;
 
@@ -221,7 +223,20 @@ pub fn capture(
     Ok(())
 }
 #[cfg(feature = "desktop")]
-pub fn sources() -> Vec<String> {
+#[derive(Default)]
+pub struct Sources {
+    pub devices: Vec<String>,
+    pub applications: Vec<apps::Application>,
+}
+#[cfg(feature = "desktop")]
+pub fn sources() -> Sources {
+    Sources {
+        devices: pulse_sources(),
+        applications: apps::applications(),
+    }
+}
+#[cfg(feature = "desktop")]
+fn pulse_sources() -> Vec<String> {
     use libpulse_binding::{
         callbacks::ListResult,
         context::{Context, FlagSet, State},

@@ -1373,7 +1373,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "live-captions"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "fasttext-pure-rs",
@@ -1638,7 +1638,7 @@ checksum = "8d22b0417f1838db5a3ac0b3f98dfe39f6fb73624aa0a27c6bbb5040b9c7db2b"
 
 [[package]]
 name = "overlay-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "thiserror",
@@ -1646,7 +1646,7 @@ dependencies = [
 
 [[package]]
 name = "overlay-ffi"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "subtitle-overlay",
@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "overlay-package"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1667,7 +1667,7 @@ dependencies = [
 
 [[package]]
 name = "overlay-text"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cosmic-text",
  "overlay-core",
@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "overlay-wayland"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "overlay-core",
  "smithay-client-toolkit",
@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "overlay-x11"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "overlay-core",
  "x11rb",
@@ -2347,7 +2347,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "subtitle-overlay"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-lite",
  "overlay-core",

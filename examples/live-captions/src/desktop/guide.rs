@@ -55,14 +55,38 @@ impl Guide {
             tx,
             Action::Preview,
         );
-        let (first, input) = step("1", tr("Choose input", "Elegir entrada"), &voice);
+        let (first, input) = step("1", tr("Audio source", "Fuente de audio"), &voice);
+        let identify = button(
+            tr("Recognition", "Reconocimiento"),
+            tx,
+            Action::Navigate(Page::Recognition),
+        );
+        let (recognition, help) = step("2", tr("Identify voices", "Identificar voces"), &identify);
+        help.set_text(tr(
+            "Choose a single remote voice or automatic detection.",
+            "Elige una sola voz remota o detección automática.",
+        ));
+        let edit = button(
+            tr("Edit profiles", "Editar perfiles"),
+            tx,
+            Action::Navigate(Page::Speakers),
+        );
+        let (profiles, help) = step(
+            "3",
+            tr("Style each speaker", "Personalizar cada hablante"),
+            &edit,
+        );
+        help.set_text(tr(
+            "Set names, prefixes, colors and position.",
+            "Configura nombres, prefijos, colores y posición.",
+        ));
         let (second, size) = step(
-            "2",
+            "4",
             tr("Set up local models", "Prepara los modelos locales"),
             &prepare,
         );
         let (third, hint) = step(
-            "3",
+            "5",
             tr("Check the placement", "Comprueba la posición"),
             &test,
         );
@@ -71,6 +95,8 @@ impl Guide {
             "Prueba sin grabar. Inicia la captura cuando quieras.",
         ));
         page.append(&first);
+        page.append(&recognition);
+        page.append(&profiles);
         page.append(&second);
         page.append(&third);
         let more = gtk::Expander::builder()
@@ -148,7 +174,12 @@ impl Guide {
             };
             label.set_text(&text);
         }
-        let input = if cfg.input.source == "both" {
+        let app = cfg.input.system.starts_with("app:");
+        let input = if app && cfg.input.source == "both" {
+            tr("Microphone + application", "Micrófono + aplicación")
+        } else if app && cfg.input.source == "system" {
+            tr("Application audio", "Audio de aplicación")
+        } else if cfg.input.source == "both" {
             tr("Microphone + System audio", "Micrófono + Audio del sistema")
         } else if cfg.input.source == "system" {
             tr("System audio", "Audio del sistema")

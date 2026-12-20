@@ -21,9 +21,27 @@ impl Drop for Input {
     }
 }
 
-fn target(device: &str) -> Option<String> {
+pub(super) fn graph() -> Option<Vec<serde_json::Value>> {
     let dump = Command::new("pw-dump").output().ok()?;
-    let entries: Vec<serde_json::Value> = serde_json::from_slice(&dump.stdout).ok()?;
+    serde_json::from_slice(&dump.stdout).ok()
+}
+
+pub(super) fn playback_serial(props: &serde_json::Value) -> Option<u64> {
+    if props["media.class"] != "Stream/Output/Audio" {
+        return None;
+    }
+    props["object.serial"].as_u64()
+}
+
+fn target(device: &str) -> Option<String> {
+    let entries = graph()?;
+    if let Some(serial) = device.strip_prefix("app:") {
+        let id = serial.parse::<u64>().ok()?;
+        return entries
+            .iter()
+            .any(|node| playback_serial(&node["info"]["props"]) == Some(id))
+            .then(|| id.to_string());
+    }
     let name = if device == "default" {
         entries
             .iter()
@@ -38,15 +56,6 @@ fn target(device: &str) -> Option<String> {
         let props = &entry["info"]["props"];
         if props["media.class"] == "Audio/Sink" && props["node.name"] == name {
             return Some(name.to_owned());
-        }
-        if props["media.class"] == "Stream/Output/Audio"
-            && device.strip_prefix("app:").is_some_and(|id| {
-                props["object.serial"]
-                    .as_u64()
-                    .is_some_and(|n| n.to_string() == id)
-            })
-        {
-            return device.strip_prefix("app:").map(str::to_owned);
         }
     }
     None
@@ -88,6 +97,14 @@ impl Input {
                 return Ok(Self::PipeWire(child, rx));
             }
         }
+        ensure!(
+            !device.starts_with("app:"),
+            "{}",
+            crate::i18n::tr(
+                "Application audio unavailable. Play audio, refresh the list and select the application again. Check pw-dump and pw-record.",
+                "Audio de aplicación no disponible. Reproduce audio, actualiza la lista y vuelve a elegir la aplicación. Comprueba pw-dump y pw-record."
+            )
+        );
         ensure!(
             device == "default" || device.ends_with(".monitor"),
             "Unavailable PipeWire target {device}"

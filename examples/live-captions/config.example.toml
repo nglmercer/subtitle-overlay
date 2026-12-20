@@ -6,6 +6,7 @@ mic = "default"
 noise_reduction = "rnnoise" # "off", "rnnoise", "nano" or "large"
 mode = "bilingual"
 model = "tiny"
+show_prefix = true # false hides names across all profiles
 partials = true
 partial_ms = 1800
 
@@ -39,3 +40,13 @@ max_speakers = 8
 
 [speakers.enrolled]
 # Added by live-captions enroll --name NAME
+
+# Optional overrides for mic, system, "speaker:Speaker 1" or "speaker:Alex".
+# A blank label hides the prefix. Numbered speakers follow session order.
+# [profiles."speaker:Speaker 1"]
+# label = "Alex"
+# show_prefix = false
+# placement = "top_center" # omit to inherit the display setting
+# font_size = 36
+# foreground = "#ffffff"
+# translation_color = "#96ffdb"

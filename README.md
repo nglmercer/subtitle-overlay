@@ -26,12 +26,14 @@ X11 needs a compositor and input shapes. Wayland needs Layer Shell or the GNOME 
 
 The GTK4 desktop app has English and Spanish controls. **Auto**, **EN** and **ES** change the interface. Speech detection stays automatic.
 
-1. Open **Guide → Choose input**. Select **Microphone**, **System audio**, or **Microphone + System audio**, then choose the caption mode and translation size. Start with Tiny for low latency.
+1. Open **Guide → Choose input**. Select **Microphone**, **System or app audio**, or **Microphone + system or app**, then choose the caption mode and translation size. Start with Tiny for low latency.
 2. Press **F1**, then **Prepare & save**. This installs ONNX Runtime and verifies the models. Tiny needs about 1.36 GB of models. For CLI setup run `./bin/live-captions prepare` from the SDK. The microphone stays off.
 3. Choose the monitor and position in **Display**, then the font and colors in **Text style**. **Alt+P** tests the overlay without recording. Save with **Ctrl+S**.
 4. Click **Start capture**. Pause between sentences. **Stop capture** releases the inputs. With a compatible tray, closing the window can leave capture running. **Ctrl+Q** quits.
 
-**System output** follows the default output at startup or uses a selected PulseAudio monitor. On PipeWire, enter `app:SERIAL` to capture one running playback stream. In combined mode, **You** and **Remote** have independent caption lines. Enable **Identify remote speakers** before preparation to download the optional 26.5 MB model. See [speaker labels and enrollment](docs/MODELS.md#remote-speakers).
+**Output or application** lists the default output, active PipeWire playback streams and PulseAudio monitors. To caption a single app, start playback, click **Refresh applications** and select its name. If the app recreates its stream, refresh and select it again. In combined mode, **You** and **Remote** have independent caption lines. Enable **Identify remote speakers** before preparation to download the optional 26.5 MB model. See [speaker labels and enrollment](docs/MODELS.md#remote-speakers).
+
+Open **Speakers** (Ctrl+5) to edit, clone or remove styles. Assign a source or speaker, set position, size and separate original and translation colors, and hide prefixes globally or per voice. **Recognition** (Ctrl+6) offers single-presenter, conversation and group presets. After preparing the speaker model, stop capture and record five seconds of one consenting speaker to recognize their name across sessions.
 
 <details>
 <summary>View setup, display and typography controls</summary>

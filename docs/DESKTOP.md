@@ -12,10 +12,10 @@ Descarga el archivo `subtitle-overlay-x86_64-unknown-linux-gnu.tar.gz` y `SHA256
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-mkdir -p "$HOME/.local/opt/subtitle-overlay-0.2.0"
+mkdir -p "$HOME/.local/opt/subtitle-overlay-0.3.0"
 tar -xzf subtitle-overlay-x86_64-unknown-linux-gnu.tar.gz \
-  -C "$HOME/.local/opt/subtitle-overlay-0.2.0" --strip-components=1
-cd "$HOME/.local/opt/subtitle-overlay-0.2.0"
+  -C "$HOME/.local/opt/subtitle-overlay-0.3.0" --strip-components=1
+cd "$HOME/.local/opt/subtitle-overlay-0.3.0"
 ./bin/timed "Subtítulos de prueba"
 ```
 
@@ -34,15 +34,44 @@ El acceso apunta a la ubicación actual del ejecutable. Si lo mueves, vuelve a e
 
 ![Configuración inicial con el micrófono apagado y la descarga estimada para Tiny](setup.png)
 
-1. Elige **ES** en la barra lateral. Pulsa **Elegir entrada** para seleccionar el micrófono, el modo y el traductor. Empieza con **Tiny**. Para cambiar la carpeta, abre **Modelos → Examinar…**.
+1. Elige **ES** en la barra lateral. Pulsa **Elegir entrada** para seleccionar la fuente de audio, el modo y el traductor. Empieza con **Tiny**. Para cambiar la carpeta, abre **Modelos → Examinar…**.
 2. Vuelve a **Guía** con **F1**. **Preparar y guardar** instala ONNX Runtime, verifica los archivos y descarga los que falten o estén dañados. Con Tiny, una instalación nueva descarga unos 1,36 GB. Solo guarda el perfil si termina bien. El micrófono sigue apagado.
 3. En **Pantalla**, elige monitor, posición y duración. En **Estilo de texto**, ajusta tipografía, colores, contorno y líneas. Pulsa **Alt+P** para probar el resultado encima de tus aplicaciones.
-4. Pulsa **Ctrl+S** y después **Iniciar micrófono**. Deja una pausa entre frases. Los indicadores de voz y traducción muestran por separado el motor, el progreso o el tiempo empleado.
-5. **Detener micrófono** libera la fuente de audio. Con una bandeja compatible, cerrar la ventana la oculta y la captura puede seguir activa. **Ctrl+Q** cierra la aplicación por completo.
+4. Pulsa **Ctrl+S** y después **Iniciar captura**. Deja una pausa entre frases. Los indicadores de voz y traducción muestran por separado el motor, el progreso o el tiempo empleado.
+5. **Detener captura** libera la fuente de audio. Con una bandeja compatible, cerrar la ventana la oculta y la captura puede seguir activa. **Ctrl+Q** cierra la aplicación por completo.
 
 | Pantalla y posición | Estilo de texto |
 | --- | --- |
 | [![Elegir el monitor y la duración](display.png)](display.png) | [![Elegir fuente, colores y contorno](style.png)](style.png) |
+
+## Capturar una aplicación
+
+1. Reproduce audio en la aplicación que quieres subtitular.
+2. En **Elegir entrada**, selecciona **Audio del sistema o app** o **Micrófono + sistema o app**.
+3. Pulsa **Actualizar aplicaciones**. En **Salida o aplicación**, elige la aplicación por nombre. Si tiene varios flujos, elige el que corresponda al audio que quieres escuchar.
+4. Pulsa **Iniciar captura**. Si la aplicación se reinicia o crea otro flujo, actualiza la lista y vuelve a seleccionarla.
+
+El selector usa la información de PipeWire, el ejecutable y los procesos padre para localizar el nombre y el icono de la aplicación en el escritorio. Si hay varios flujos con el mismo nombre, muestra también su identificador.
+
+La selección por aplicación requiere PipeWire con `pw-dump` y `pw-record`. Para volver a capturar toda la salida, elige **Audio del sistema predeterminado**.
+
+## Estilo por hablante
+
+En **Hablantes** (Ctrl+5) aparecen el micrófono y el audio remoto. La lista crece con las voces detectadas, los nombres registrados y tus perfiles personalizados. Desactiva **Mostrar prefijos de hablante** para ocultar todos los nombres sin perder los estilos.
+
+- **Nuevo perfil** ofrece el siguiente número libre y los destinos sin personalizar. **Editar** permite reasignar el destino, mostrar u ocultar el nombre, cambiar el tamaño y la posición y elegir colores distintos para el original y la traducción.
+- El icono de copia clona el estilo en otro destino. La papelera elimina la personalización y recupera los valores heredados. Conserva el registro de voz.
+- Usa **Alt+P** desde el editor para ver el resultado con la captura detenida. Regresa a **Perfiles** para seguir editando o pulsa **Ctrl+S** para guardar todos los cambios.
+
+| Edición de un perfil | Registro y reconocimiento |
+| --- | --- |
+| [![Vista previa bilingüe y destino de Ana](speaker-editor.png)](speaker-editor.png) | [![Ajustes de reconocimiento y registro de voz](recognition.png)](recognition.png) |
+
+## Reconocimiento de voz
+
+1. Elige el sistema o una aplicación en **Voz**. En **Reconocimiento** (Ctrl+6) elige **Una voz** para un presentador, **Conversación** para dos voces o **Grupo** para ocho. Baja el umbral si una persona recibe varios números. Súbelo si se confunden dos personas.
+2. Pulsa **F1 → Preparar y guardar** para instalar el modelo. Los números siguen el orden de detección de la sesión.
+3. Para reconocer a alguien en sesiones futuras, detén la captura y vuelve a **Reconocimiento**. Con su permiso, escribe un nombre nuevo, selecciona la fuente y pulsa **Grabar 5 s y guardar ajustes** mientras habla esa persona sola. Se guardan el vector local y los ajustes actuales. En **Hablantes** puedes personalizar su perfil. Consulta [cómo borrar una referencia](MODELS.md#enrollment).
 
 ## Reducción de ruido
 
@@ -101,6 +130,7 @@ Los colores se escriben como `#RRGGBB`. `partial_ms` controla el intervalo míni
 | **F1** | Abrir la guía |
 | **Ctrl+1** a **Ctrl+4** | Voz, Pantalla, Estilo de texto y Modelos |
 | **Alt+P** | Probar en pantalla |
+| **Ctrl+5** y **Ctrl+6** | Hablantes y Reconocimiento |
 | **Ctrl+S** | Guardar |
 | **Ctrl+Q** | Salir y detener la captura |
 

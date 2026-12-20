@@ -237,7 +237,10 @@ fn run(
                     if !active() {
                         break;
                     }
-                    match extractor.segment(&pcm).and_then(|v| cluster.assign(cfg, v)) {
+                    match extractor
+                        .segment(&pcm)
+                        .and_then(|v| cluster.assign(cfg, v, pcm.len()))
+                    {
                         Ok(label) => {
                             let _ = tx.send(Event::Speaker(id, label));
                         }

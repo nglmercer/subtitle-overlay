@@ -20,10 +20,10 @@ In the download directory, verify the files you downloaded. Check that the comma
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-mkdir -p "$HOME/.local/opt/subtitle-overlay-0.2.0"
+mkdir -p "$HOME/.local/opt/subtitle-overlay-0.3.0"
 tar -xzf subtitle-overlay-x86_64-unknown-linux-gnu.tar.gz \
-  -C "$HOME/.local/opt/subtitle-overlay-0.2.0" --strip-components=1
-cd "$HOME/.local/opt/subtitle-overlay-0.2.0"
+  -C "$HOME/.local/opt/subtitle-overlay-0.3.0" --strip-components=1
+cd "$HOME/.local/opt/subtitle-overlay-0.3.0"
 ./bin/timed "¡Hola! Hello!"
 ```
 
@@ -68,6 +68,9 @@ For command-line use without GTK, see the [CLI build](../examples/live-captions/
 | No microphone appears | Confirm that the sound server lists an input with `pactl list short sources` |
 | Preview works but live text is missing | Check both engine meters, try **Original only**, then [verify the models](MODELS.md) |
 | Subtitles vanish before a translation arrives | Increase **Display → Duration** or try Tiny |
+| GTK reports an accessibility bus connection refusal | Check the desktop AT-SPI service. If the socket is stale on a systemd desktop, restart the user service with `systemctl --user restart at-spi-dbus-bus.service` and reopen the app |
+| Duplicate frame presentation feedback on Wayland | On GTK 4.24.2 the GUI disables the optional wp_presentation protocol unless you set `GDK_WAYLAND_DISABLE` explicitly |
+| Need native Vulkan device details | Launch with `FLUID_VERBOSE=1 live-captions gui` to include device discovery messages |
 | The tray icon is absent | The desktop panel needs StatusNotifierItem support. Keep the window available for controls |
 
 ## Upgrade or remove

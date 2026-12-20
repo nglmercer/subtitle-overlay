@@ -12,6 +12,8 @@ pub enum Page {
     Voice,
     Screen,
     Text,
+    Speakers,
+    Recognition,
     Models,
     Guide,
 }
@@ -32,6 +34,16 @@ impl Page {
                 "text",
                 tr("Text style", "Estilo de texto"),
                 tr("Text style", "Estilo de texto"),
+            ),
+            Self::Speakers => (
+                "speakers",
+                tr("Speakers", "Hablantes"),
+                tr("Speaker profiles", "Perfiles de hablante"),
+            ),
+            Self::Recognition => (
+                "recognition",
+                tr("Recognition", "Reconocimiento"),
+                tr("Voice recognition", "Reconocimiento de voz"),
             ),
             Self::Models => (
                 "models",
@@ -117,6 +129,8 @@ impl Dashboard {
             Page::Voice,
             Page::Screen,
             Page::Text,
+            Page::Speakers,
+            Page::Recognition,
             Page::Models,
             Page::Guide,
         ] {
@@ -276,6 +290,14 @@ impl Dashboard {
         content.append(&engines);
 
         let form = Form::build();
+        let registration = tx.clone();
+        form.enroll.connect_clicked(move |_| {
+            let _ = registration.send(Action::Enroll);
+        });
+        let refresh = tx.clone();
+        form.refresh_audio.connect_clicked(move |_| {
+            let _ = refresh.send(Action::RefreshAudio);
+        });
         let guide = Guide::new(tx);
         content.append(&form.widget);
         content.append(&guide.inventory);
@@ -288,7 +310,7 @@ impl Dashboard {
         main.append(&scroll);
         let actions = Panel::new(Horizontal, 9);
         actions.add_css_class("footer");
-        let status = label(tr("Microphone off", "Micrófono apagado"), "status");
+        let status = label(tr("Capture off", "Captura desactivada"), "status");
         status.set_wrap(true);
         status.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         status.set_lines(3);
@@ -379,7 +401,9 @@ impl Dashboard {
         self.guide.test.set_sensitive(!active);
         self.guide.install.set_sensitive(!active);
         self.guide.prepare.set_sensitive(!active);
-        self.engines.set_visible(active || self.page != Page::Guide);
+        self.engines.set_visible(
+            active || !matches!(self.page, Page::Guide | Page::Speakers | Page::Recognition),
+        );
     }
 
     pub fn onboarding(&self, needed: bool) {
@@ -403,6 +427,8 @@ impl Dashboard {
         self.sidebar.set_sensitive(!busy);
         self.capture.set_sensitive(!busy);
         self.form.widget.set_sensitive(!busy);
-        self.engines.set_visible(busy || self.page != Page::Guide);
+        self.engines.set_visible(
+            busy || !matches!(self.page, Page::Guide | Page::Speakers | Page::Recognition),
+        );
     }
 }

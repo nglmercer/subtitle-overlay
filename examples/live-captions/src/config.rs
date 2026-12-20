@@ -66,6 +66,8 @@ pub struct Speakers {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub show_prefix: bool,
+    pub profiles: std::collections::BTreeMap<String, VoiceStyle>,
     pub input: Input,
     pub diarization: Diarization,
     pub speakers: Speakers,
@@ -96,6 +98,42 @@ pub struct Config {
     pub foreground: String,
     pub translation_color: String,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceStyle {
+    #[serde(default = "prefix_visible")]
+    pub show_prefix: bool,
+    #[serde(default)]
+    pub placement: Option<Placement>,
+    #[serde(default)]
+    pub label: String,
+    pub foreground: String,
+    pub translation_color: String,
+    pub font_size: f32,
+}
+
+fn prefix_visible() -> bool {
+    true
+}
+impl VoiceStyle {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.label.chars().any(char::is_control) && (6.0..=160.0).contains(&self.font_size),
+            "Invalid speaker profile"
+        );
+        color(&self.foreground)?;
+        color(&self.translation_color)?;
+        Ok(())
+    }
+
+    pub fn prefix(&self, text: &str) -> String {
+        if !self.show_prefix || self.label.trim().is_empty() {
+            text.to_owned()
+        } else {
+            format!("{}: {text}", self.label)
+        }
+    }
+}
 impl Default for Config {
     fn default() -> Self {
         let models = env::var_os("SUBTITLE_MODELS")
@@ -123,6 +161,8 @@ impl Default for Config {
             });
         Self {
             language: Language::System,
+            show_prefix: true,
+            profiles: Default::default(),
             input: Input::default(),
             diarization: Diarization::default(),
             speakers: Speakers::default(),
@@ -272,6 +312,13 @@ impl Config {
                 "Usa entre 300 y 60000 ms. El mínimo no puede superar el máximo."
             )
         );
+        for (key, profile) in &self.profiles {
+            ensure!(
+                matches!(key.as_str(), "mic" | "system") || key.starts_with("speaker:"),
+                "Invalid speaker profile {key}"
+            );
+            profile.validate()?;
+        }
         color(&self.translation_color)?;
         self.style()?.validate().context(tr(
             "Check the text size, margins and line limits",
@@ -346,6 +393,65 @@ impl Config {
         let ms = (length * 1000).div_ceil(15);
         Duration::from_millis(ms.clamp(self.min_duration_ms, self.max_duration_ms))
     }
+    pub fn voice_style(&self, key: &str) -> VoiceStyle {
+        let mut style = self.profile_style(key);
+        style.show_prefix &= self.show_prefix;
+        style
+    }
+    pub fn profile_style(&self, key: &str) -> VoiceStyle {
+        if let Some(style) = self.profiles.get(key) {
+            return style.clone();
+        }
+        let label = match key {
+            "mic" if self.input.source == "both" => self.input.mic_label.clone(),
+            "mic" | "" => String::new(),
+            "system" => self.input.system_label.clone(),
+            _ => key.strip_prefix("speaker:").unwrap_or(key).to_owned(),
+        };
+        let mut style = self
+            .profiles
+            .get("system")
+            .filter(|_| key.starts_with("speaker:"))
+            .cloned()
+            .unwrap_or_else(|| VoiceStyle {
+                show_prefix: true,
+                placement: None,
+                label: String::new(),
+                foreground: self.foreground.clone(),
+                translation_color: self.translation_color.clone(),
+                font_size: self.font_size,
+            });
+        style.label = label;
+        style
+    }
+
+    pub fn voice_caption(
+        &self,
+        key: &str,
+        id: &str,
+        original: &str,
+        translated: Option<&str>,
+        ttl: Duration,
+    ) -> Result<Caption> {
+        let style = self.voice_style(key);
+        let mut caption = self.caption(id, original, translated, ttl)?;
+        if let Some(placement) = style.placement {
+            caption.placement = placement;
+        }
+        if let Some(span) = caption.spans.first_mut() {
+            span.color = color(&style.translation_color)?;
+        }
+        if style.foreground != self.foreground || style.font_size != self.font_size {
+            caption.style = Some(CaptionStyle {
+                foreground: color(&style.foreground)?,
+                font_size: style.font_size,
+                min_font_size: style.font_size.min(14.),
+                ..self.style()?
+            });
+        }
+        Ok(caption)
+    }
+
     pub fn caption(
         &self,
         id: &str,
@@ -385,6 +491,40 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn speaker_overrides_preserve_translation_spans() -> Result<()> {
+        let mut cfg = Config::parse(
+            r##"
+        [profiles.system]
+        label="Equipo"
+        foreground="#ffeedd"
+        translation_color="#ff7700"
+        font_size=42
+        "##,
+        )?;
+        assert_eq!(cfg.voice_style("speaker:Ana").label, "Ana");
+        let caption = cfg.voice_caption(
+            "speaker:Ana",
+            "2",
+            "Ana: Sí",
+            Some("Ana: Yes"),
+            Duration::from_secs(3),
+        )?;
+        assert_eq!(caption.style.unwrap().foreground, 0xffffeedd);
+        assert_eq!(caption.spans[0].color, 0xffff7700);
+        assert_eq!(&caption.text[caption.spans[0].start..], "Ana: Yes");
+        cfg.mode = "translation".into();
+        let translated = cfg.voice_caption(
+            "speaker:Ana",
+            "2",
+            "Ana: Sí",
+            Some("Ana: Yes"),
+            Duration::from_secs(3),
+        )?;
+        assert_eq!(translated.spans[0].start, 0);
+        assert_eq!(translated.text, "Ana: Yes");
+        Ok(())
+    }
     #[test]
     fn fixed_and_dynamic_reading_time() -> Result<()> {
         let mut cfg = Config::parse("ttl_ms = 4800")?;

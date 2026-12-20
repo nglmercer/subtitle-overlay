@@ -116,7 +116,26 @@ struct Speaker {
     id: usize,
     center: Vec<f32>,
     sum: Vec<f32>,
+    recent: std::collections::VecDeque<Vec<f32>>,
+    name: Option<String>,
     last: Instant,
+}
+impl Speaker {
+    fn label(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| format!("Speaker {}", self.id))
+    }
+    fn score(&self, embedding: &[f32]) -> f32 {
+        let center = cosine(&self.center, embedding);
+        // A small bounded history covers changes of pitch and speaking style.
+        let exemplar = self
+            .recent
+            .iter()
+            .map(|sample| cosine(sample, embedding))
+            .fold(center, f32::max);
+        (center + exemplar) * 0.5
+    }
 }
 #[derive(Default)]
 pub struct Cluster {
@@ -135,57 +154,96 @@ impl Cluster {
         }
         Ok(cluster)
     }
-    pub fn assign(&mut self, cfg: &Config, embedding: Vec<f32>) -> Result<String> {
+    pub fn assign(&mut self, cfg: &Config, embedding: Vec<f32>, samples: usize) -> Result<String> {
         let threshold = cfg.diarization.similarity_threshold;
         self.active
             .retain(|s| s.last.elapsed() < Duration::from_secs(1800));
-        let nearest = self
-            .active
-            .iter_mut()
-            .map(|s| {
-                let score = cosine(&s.center, &embedding);
-                (s, score)
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1));
-        let speaker = if let Some((speaker, _)) = nearest.filter(|(_, score)| *score >= threshold) {
-            for (total, value) in speaker.sum.iter_mut().zip(embedding) {
-                *total += value;
-            }
-            speaker.center = normalize(speaker.sum.clone())?;
-            speaker.last = Instant::now();
-            speaker
-        } else {
-            if self.active.len() >= cfg.diarization.max_speakers {
-                let oldest = self
-                    .active
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, s)| s.last)
-                    .unwrap()
-                    .0;
-                self.active.swap_remove(oldest);
-            }
-            self.next += 1;
-            self.active.push(Speaker {
-                id: self.next,
-                sum: embedding.clone(),
-                center: embedding,
-                last: Instant::now(),
-            });
-            self.active.last_mut().unwrap()
-        };
-        let known = self
+        let single = cfg.diarization.max_speakers == 1;
+        let reference = self
             .references
             .iter()
-            .map(|(name, v)| (name, cosine(v, &speaker.center)))
-            .max_by(|a, b| a.1.total_cmp(&b.1));
-        Ok(known
+            .map(|(name, v)| (name, cosine(v, &embedding)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
             .filter(|(_, score)| *score >= threshold)
-            .map(|(name, _)| name.clone())
-            .unwrap_or_else(|| format!("Speaker {}", speaker.id)))
+            .map(|(name, _)| name.clone());
+        if single {
+            if let Some(s) = self.active.first_mut() {
+                s.last = Instant::now();
+                if s.name.is_none() {
+                    s.name = reference;
+                }
+                return Ok(s.label());
+            }
+        }
+        let previous = self.active.iter().max_by_key(|s| s.last);
+        let nearest = self
+            .active
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| reference.is_none() || s.name.is_none() || s.name == reference)
+            .map(|(i, s)| {
+                let score = if reference.is_some() && reference == s.name {
+                    1.
+                } else {
+                    s.score(&embedding)
+                };
+                (i, score)
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        // The endpoint includes up to 192 ms of pre-roll and 320 ms of silence.
+        // A clipped word rarely has enough speech to justify a new identity.
+        let brief = samples < 20000;
+        if reference.is_none() && nearest.is_none_or(|(_, score)| score < threshold) {
+            if let Some(last) = previous {
+                let continuous = last.last.elapsed() < Duration::from_secs(8);
+                if continuous && (brief || last.score(&embedding) >= threshold * 0.8) {
+                    // Weak evidence may continue a turn but must not shift its centroid.
+                    return Ok(last.label());
+                }
+            }
+        }
+        if let Some((i, _)) = nearest.filter(|(_, score)| *score >= threshold) {
+            let speaker = &mut self.active[i];
+            if !brief {
+                for (total, value) in speaker.sum.iter_mut().zip(&embedding) {
+                    *total += value;
+                }
+                speaker.center = normalize(speaker.sum.clone())?;
+                if speaker.recent.len() >= 4 {
+                    speaker.recent.pop_front();
+                }
+                speaker.recent.push_back(embedding);
+            }
+            speaker.last = Instant::now();
+            if speaker.name.is_none() {
+                speaker.name = reference;
+            }
+            return Ok(speaker.label());
+        }
+        if self.active.len() >= cfg.diarization.max_speakers {
+            let oldest = self
+                .active
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, s)| s.last)
+                .unwrap()
+                .0;
+            self.active.swap_remove(oldest);
+        }
+        self.next += 1;
+        let speaker = Speaker {
+            id: self.next,
+            sum: embedding.clone(),
+            center: embedding,
+            recent: Default::default(),
+            name: reference,
+            last: Instant::now(),
+        };
+        let label = speaker.label();
+        self.active.push(speaker);
+        Ok(label)
     }
 }
-
 pub fn enroll(
     cfg: &Config,
     saved: &mut Config,
@@ -193,6 +251,11 @@ pub fn enroll(
     name: String,
     file: Option<&Path>,
 ) -> Result<()> {
+    let tmp = record(cfg, file)?;
+    store(saved, name, tmp, |cfg| cfg.save(profile))
+}
+
+pub fn record(cfg: &Config, file: Option<&Path>) -> Result<tempfile::NamedTempFile> {
     let mut extractor = Extractor::open(cfg, &translate::runtime()?)?;
     let pcm = crate::audio::reference(cfg, file)?;
     ensure!(
@@ -207,12 +270,34 @@ pub fn enroll(
         .suffix(".json")
         .tempfile_in(dir)?;
     serde_json::to_writer(&mut tmp, &vector)?;
+    Ok(tmp)
+}
+
+pub fn store(
+    saved: &mut Config,
+    name: String,
+    tmp: tempfile::NamedTempFile,
+    save: impl FnOnce(&Config) -> Result<()>,
+) -> Result<()> {
+    let mut next = saved.clone();
     let (_, path) = tmp.keep()?;
-    saved.speakers.enrolled.insert(name, path.clone());
-    if let Err(error) = saved.save(profile) {
+    next.speakers.enrolled.insert(name, path.clone());
+    if let Err(error) = save(&next) {
         let _ = fs::remove_file(path);
         return Err(error);
     }
+    *saved = next;
+    Ok(())
+}
+
+#[test]
+fn failed_enrollment_preserves_profile() -> Result<()> {
+    let mut cfg = Config::default();
+    let tmp = tempfile::NamedTempFile::new()?;
+    let path = tmp.path().to_owned();
+    assert!(store(&mut cfg, "Ana".into(), tmp, |_| anyhow::bail!("conflict")).is_err());
+    assert!(cfg.speakers.enrolled.is_empty());
+    assert!(!path.exists());
     Ok(())
 }
 
@@ -226,13 +311,20 @@ fn stable_clusters_and_eviction() -> Result<()> {
         v
     };
     let mut cluster = Cluster::default();
-    assert_eq!(cluster.assign(&cfg, vector(0))?, "Speaker 1");
-    assert_eq!(cluster.assign(&cfg, vector(1))?, "Speaker 2");
-    assert_eq!(cluster.assign(&cfg, vector(0))?, "Speaker 1");
+    assert_eq!(cluster.assign(&cfg, vector(0), 32000)?, "Speaker 1");
+    assert_eq!(cluster.assign(&cfg, vector(1), 9000)?, "Speaker 1");
+    assert_eq!(cluster.active.len(), 1);
+    assert_eq!(cluster.active[0].center, vector(0));
+    assert_eq!(cluster.assign(&cfg, vector(1), 32000)?, "Speaker 2");
+    assert_eq!(cluster.assign(&cfg, vector(0), 32000)?, "Speaker 1");
     cluster.references.push(("Ana".into(), vector(2)));
-    assert_eq!(cluster.assign(&cfg, vector(2))?, "Ana");
+    assert_eq!(cluster.assign(&cfg, vector(2), 32000)?, "Ana");
     assert_eq!(cluster.active.len(), 2);
-    assert_eq!(cluster.assign(&cfg, vector(1))?, "Speaker 4");
+    assert_eq!(cluster.assign(&cfg, vector(1), 32000)?, "Speaker 4");
     assert!(normalize(vec![0.; 192]).is_err());
+    cfg.diarization.max_speakers = 1;
+    cluster.active.clear();
+    assert_eq!(cluster.assign(&cfg, vector(2), 32000)?, "Ana");
+    assert_eq!(cluster.assign(&cfg, vector(0), 32000)?, "Ana");
     Ok(())
 }

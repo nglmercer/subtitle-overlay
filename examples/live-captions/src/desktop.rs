@@ -24,6 +24,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+enum Background {
+    Progress(bool, String, Option<f64>),
+    Prepared(Result<()>),
+    Enrolled(String, Result<tempfile::NamedTempFile>),
+}
+
 #[derive(Clone, Copy)]
 pub enum Action {
     Open,
@@ -31,6 +37,8 @@ pub enum Action {
     Preview,
     Save,
     Reload,
+    RefreshAudio,
+    Enroll,
     Install,
     Setup,
     Guide,
@@ -59,7 +67,7 @@ impl Phase {
     }
     fn status(self) -> &'static str {
         match self {
-            Self::Off => tr("Microphone off", "Micrófono apagado"),
+            Self::Off => tr("Capture off", "Captura desactivada"),
             Self::Starting => tr("Starting local engines…", "Iniciando motores locales…"),
             Self::Live => tr("Listening · on this device", "Escuchando · en este equipo"),
             Self::Reconnecting => tr("Reconnecting audio…", "Reconectando audio…"),
@@ -117,7 +125,8 @@ struct State {
     tx: Sender<Action>,
     profile: Profile,
     cfg: Config,
-    mics: Vec<String>,
+    audio: crate::audio::Sources,
+    refresh_audio: mpsc::SyncSender<()>,
     monitors: Vec<String>,
     session: Option<Session>,
     cache: engine::Cache,
@@ -134,7 +143,7 @@ struct State {
     loaded: Option<(bool, usize)>,
     tray: Option<ksni::blocking::Handle<Indicator>>,
     available: Rc<Cell<bool>>,
-    downloads: Option<mpsc::Receiver<Event>>,
+    downloads: Option<mpsc::Receiver<Background>>,
 }
 
 impl State {
@@ -194,6 +203,7 @@ impl State {
         let next = Display::new(cfg)?;
         self.retire();
         self.screen = next;
+        self.view.form.new_session();
         self.loaded = None;
         self.speech_backend = None;
         self.phase(Phase::Starting);
@@ -209,7 +219,7 @@ impl State {
         Ok(())
     }
     fn load_form(&self) {
-        self.view.form.choices("mic", &self.mics);
+        self.view.form.audio_choices(&self.audio);
         self.view.form.choices("monitor", &self.monitors);
         self.view.form.load(&self.cfg);
     }
@@ -264,6 +274,7 @@ impl State {
         Ok(())
     }
     fn edit(&mut self, language: Option<Language>) -> Result<()> {
+        self.redraw = true;
         let mut next = self.view.form.read(&self.cfg)?;
         if let Some(lang) = language {
             next.language = lang;
@@ -277,7 +288,15 @@ impl State {
         }
         Ok(())
     }
+    fn preview_key(&self) -> String {
+        if self.view.page == Page::Speakers {
+            self.view.form.selected_profile()
+        } else {
+            String::new()
+        }
+    }
     fn action(&mut self, action: Action) -> Result<()> {
+        self.redraw = true;
         if self.downloads.is_some()
             && !matches!(
                 action,
@@ -295,7 +314,50 @@ impl State {
                 };
                 self.view.navigate(page, &self.cfg, self.phase);
             }
-            Action::Navigate(page) => self.view.navigate(page, &self.cfg, self.phase),
+            Action::Enroll => {
+                ensure!(
+                    self.session.is_none(),
+                    tr("Stop capture first", "Detén la captura primero")
+                );
+                self.edit(None)?;
+                let name = self.view.form.enroll_name.text().trim().to_owned();
+                ensure!(
+                    !name.is_empty()
+                        && !name.chars().any(char::is_control)
+                        && !self.cfg.speakers.enrolled.contains_key(&name),
+                    tr("Enter a new name", "Escribe un nombre nuevo")
+                );
+                let mut cfg = self.cfg.clone();
+                cfg.input.source = self
+                    .view
+                    .form
+                    .enroll_source
+                    .active_id()
+                    .unwrap()
+                    .to_string();
+                let (tx, rx) = mpsc::channel();
+                self.downloads = Some(rx);
+                self.view.downloading(true);
+                self.view.status.set_text(tr(
+                    "Recording one voice for 5 s…",
+                    "Grabando una voz durante 5 s…",
+                ));
+                thread::spawn(move || {
+                    let _ = tx.send(Background::Enrolled(
+                        name,
+                        crate::speaker::record(&cfg, None),
+                    ));
+                });
+            }
+            Action::RefreshAudio => {
+                let _ = self.refresh_audio.try_send(());
+            }
+            Action::Navigate(page) => {
+                if matches!(page, Page::Voice) {
+                    let _ = self.refresh_audio.try_send(());
+                }
+                self.view.navigate(page, &self.cfg, self.phase)
+            }
             Action::Language(language) => {
                 if language != self.cfg.language {
                     if let Err(err) = self.edit(Some(language)) {
@@ -318,6 +380,7 @@ impl State {
             Action::Save => {
                 self.edit(None)?;
                 self.profile.save(&self.cfg)?;
+                self.view.form.finish_profile();
                 self.view.form.reset();
                 self.view
                     .status
@@ -343,7 +406,8 @@ impl State {
                         "Detén la captura para probar la vista previa"
                     )
                 );
-                self.screen.preview(&self.view.form.read(&self.cfg)?)?;
+                self.screen
+                    .preview_profile(&self.view.form.read(&self.cfg)?, &self.preview_key())?;
                 self.view.status.set_text(tr(
                     "Preview · capture off",
                     "Vista previa · captura desactivada",
@@ -381,14 +445,14 @@ impl State {
                     return;
                 }
                 last = Some((speech, percent));
-                let _ = tx.send(Event::Progress(
+                let _ = tx.send(Background::Progress(
                     speech,
                     format!("{percent}% · {name}"),
                     Some(fraction),
                 ));
             })
             .and_then(|_| crate::translate::runtime().map(|_| ()));
-            let _ = tx.send(Event::End(result));
+            let _ = tx.send(Background::Prepared(result));
         });
         Ok(())
     }
@@ -402,6 +466,7 @@ impl State {
         result?;
         if let Some(cfg) = setup {
             self.profile.save(&cfg)?;
+            self.view.form.finish_profile();
             self.view.navigate(Page::Voice, &self.cfg, self.phase);
             self.view.status.set_text(tr(
                 "Ready · start capture when you like",
@@ -425,13 +490,23 @@ impl State {
         self.view
             .wave
             .set_opacity(if has_caption { 0.2 } else { 1. });
+        let key = if self.session.is_some() {
+            latest.as_ref().map(|v| v.2.clone()).unwrap_or_default()
+        } else {
+            self.preview_key()
+        };
+        let style = self.cfg.voice_style(&key);
+        let preview = (
+            style.prefix(crate::display::SAMPLE.0),
+            style.prefix(crate::display::SAMPLE.1),
+        );
         let (original, translation) = if self.session.is_some() {
             latest
                 .as_ref()
-                .map(|(text, translation)| (text.as_str(), translation.as_deref()))
+                .map(|(text, translation, _)| (text.as_str(), translation.as_deref()))
                 .unwrap_or((self.phase.status(), None))
         } else {
-            (crate::display::SAMPLE.0, Some(crate::display::SAMPLE.1))
+            (preview.0.as_str(), Some(preview.1.as_str()))
         };
         let second = if self.cfg.mode == "original" {
             None
@@ -450,17 +525,17 @@ impl State {
         };
         self.view.translated.set_visible(!text.is_empty());
         let source_color = if self.cfg.mode == "translation" && second.is_some() {
-            &self.cfg.translation_color
+            &style.translation_color
         } else {
-            &self.cfg.foreground
+            &style.foreground
         };
-        let size = (self.cfg.font_size * 0.60).clamp(12., 28.);
+        let size = (style.font_size * 0.60).clamp(12., 28.);
         for (label, line, color, px) in [
             (&self.view.original, first, source_color, size),
             (
                 &self.view.translated,
                 text,
-                &self.cfg.translation_color,
+                &style.translation_color,
                 size * 0.9,
             ),
         ] {
@@ -488,7 +563,26 @@ impl State {
         }
         loop {
             let event = if let Some(rx) = &self.downloads {
-                rx.try_recv()
+                match rx.try_recv() {
+                    Ok(Background::Progress(voice, msg, p)) => Ok(Event::Progress(voice, msg, p)),
+                    Ok(Background::Prepared(result)) => Ok(Event::End(result)),
+                    Ok(Background::Enrolled(name, result)) => {
+                        self.downloads = None;
+                        self.view.downloading(false);
+                        crate::speaker::store(&mut self.cfg, name, result?, |cfg| {
+                            self.profile.save(cfg)
+                        })?;
+                        self.view.form.enroll_name.set_text("");
+                        self.view.form.load(&self.cfg);
+                        self.view.navigate(Page::Speakers, &self.cfg, self.phase);
+                        self.view.status.set_text(tr(
+                            "Voice registered · edit its profile",
+                            "Voz registrada · edita su perfil",
+                        ));
+                        return Ok(());
+                    }
+                    Err(err) => Err(err),
+                }
             } else if let Some(session) = &self.session {
                 session.rx.try_recv()
             } else {
@@ -543,6 +637,9 @@ impl State {
                     return result;
                 }
                 _ => {
+                    if let Event::Speaker(_, name) = &event {
+                        self.view.form.include_speaker(name);
+                    }
                     self.screen.update(&self.cfg, &event)?;
                     self.redraw = true;
                 }
@@ -595,8 +692,13 @@ fn window(app: &gtk::Application, path: PathBuf) {
         outputs.extend(overlay.outputs().into_iter().map(|m| m.name));
     }
     let (sources_tx, sources) = mpsc::channel();
+    let (refresh_audio, refresh) = mpsc::sync_channel(1);
     thread::spawn(move || {
-        let _ = sources_tx.send(crate::audio::sources());
+        while sources_tx.send(crate::audio::sources()).is_ok() {
+            if refresh.recv().is_err() {
+                break;
+            }
+        }
     });
     let tray = Indicator {
         active: false,
@@ -621,6 +723,12 @@ fn window(app: &gtk::Application, path: PathBuf) {
         ("screen", "<Control>2", Action::Navigate(Page::Screen)),
         ("text", "<Control>3", Action::Navigate(Page::Text)),
         ("models", "<Control>4", Action::Navigate(Page::Models)),
+        ("speakers", "<Control>5", Action::Navigate(Page::Speakers)),
+        (
+            "recognition",
+            "<Control>6",
+            Action::Navigate(Page::Recognition),
+        ),
         ("guide", "F1", Action::Guide),
         ("preview", "<Alt>p", Action::Preview),
         ("save", "<Control>s", Action::Save),
@@ -646,7 +754,8 @@ fn window(app: &gtk::Application, path: PathBuf) {
         profile,
         cfg,
         monitors: outputs,
-        mics: vec![],
+        audio: Default::default(),
+        refresh_audio,
         phase: Phase::Off,
         loaded: None,
         session: None,
@@ -680,8 +789,8 @@ fn window(app: &gtk::Application, path: PathBuf) {
             return glib::ControlFlow::Break;
         }
         if let Ok(list) = sources.try_recv() {
-            state.view.form.choices("mic", &list);
-            state.mics = list;
+            state.view.form.audio_choices(&list);
+            state.audio = list;
         }
         state.retiring.retain(|s| !s.finished());
         for action in rx.try_iter() {
@@ -740,6 +849,14 @@ fn window(app: &gtk::Application, path: PathBuf) {
     });
 }
 pub fn launch(path: PathBuf) -> Result<()> {
+    // GTK 4.24.2 can report Wayland presentation feedback twice. Keep frame
+    // callbacks and leave explicit protocol settings to the user.
+    if (gtk::minor_version(), gtk::micro_version()) == (24, 2)
+        && std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && std::env::var_os("GDK_WAYLAND_DISABLE").is_none()
+    {
+        std::env::set_var("GDK_WAYLAND_DISABLE", "wp_presentation");
+    }
     let app = gtk::Application::builder()
         .application_id("io.github.nglmercer.SubtitleOverlay")
         .flags(if path != crate::config::path() {
