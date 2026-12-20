@@ -36,9 +36,9 @@ impl Tray for Indicator {
             (tr("Open settings", "Abrir ajustes"), Action::Open),
             (
                 if self.active {
-                    tr("Stop microphone", "Detener micrófono")
+                    tr("Stop capture", "Detener captura")
                 } else {
-                    tr("Start microphone", "Iniciar micrófono")
+                    tr("Start capture", "Iniciar captura")
                 },
                 Action::Toggle,
             ),
@@ -129,7 +129,7 @@ mod tests {
                 labels()?,
                 [
                     "Abrir ajustes",
-                    "Iniciar micrófono",
+                    "Iniciar captura",
                     "Probar en pantalla",
                     "Salir"
                 ]
@@ -139,10 +139,10 @@ mod tests {
             assert_eq!(item.get_property::<String>("Title")?, "Live Captions");
             assert_eq!(
                 labels()?,
-                ["Open settings", "Start microphone", "Test overlay", "Quit"]
+                ["Open settings", "Start capture", "Test overlay", "Quit"]
             );
             assert!(indicator.update(|tray| tray.active = true).is_some());
-            assert_eq!(labels()?[1], "Stop microphone");
+            assert_eq!(labels()?[1], "Stop capture");
             indicator.shutdown().wait();
         } else {
             let status = Command::new("dbus-run-session")

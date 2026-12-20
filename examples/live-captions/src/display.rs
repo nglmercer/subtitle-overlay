@@ -10,6 +10,7 @@ pub const SAMPLE: (&str, &str) = ("Buenos días a todos.", "Good morning, everyo
 
 struct Row {
     key: u64,
+    label: Option<String>,
     text: String,
     translation: Option<String>,
     since: Instant,
@@ -32,12 +33,14 @@ impl Row {
 pub struct Display {
     overlay: Option<Overlay>,
     rows: VecDeque<Row>,
+    early: Option<(u64, String)>,
 }
 impl Display {
     pub fn new(cfg: &Config) -> Result<Self> {
         Ok(Self {
             overlay: Some(cfg.overlay()?),
             rows: VecDeque::new(),
+            early: None,
         })
     }
     pub fn apply(&mut self, cfg: &Config, changed_backend: bool) -> Result<()> {
@@ -55,12 +58,19 @@ impl Display {
         self.paint(cfg)
     }
     #[cfg(feature = "desktop")]
-    pub fn latest(&self, cfg: &Config) -> Option<(&str, Option<&str>)> {
+    pub fn latest(&self, cfg: &Config) -> Option<(String, Option<String>)> {
         self.rows
             .iter()
             .rev()
             .find(|r| r.visible(cfg) && !r.remaining(cfg).is_zero())
-            .map(|row| (row.text.as_str(), row.translation.as_deref()))
+            .map(|row| {
+                (
+                    self.labeled(row.key, &row.text),
+                    row.translation
+                        .as_deref()
+                        .map(|text| self.labeled(row.key, text)),
+                )
+            })
     }
     pub fn remaining(&self, cfg: &Config) -> Duration {
         self.rows
@@ -75,6 +85,7 @@ impl Display {
         self.rows.clear();
         self.rows.push_back(Row {
             key: 0,
+            label: None,
             pending: false,
             text: SAMPLE.0.into(),
             translation: Some(SAMPLE.1.into()),
@@ -85,9 +96,37 @@ impl Display {
     pub fn update(&mut self, cfg: &Config, event: &Event) -> Result<()> {
         match event {
             Event::Original(key, text, done, route) => {
-                self.rows.retain(|row| row.key != *key);
+                let both = cfg.input.source == "both";
+                if both {
+                    if let Some(old) = self
+                        .rows
+                        .iter()
+                        .find(|r| r.key % 2 == key % 2 && r.key != *key)
+                    {
+                        if let Some(overlay) = &self.overlay {
+                            overlay.remove(&old.key.to_string())?;
+                        }
+                    }
+                }
+                self.rows.retain(|row| {
+                    if both {
+                        row.key % 2 != key % 2
+                    } else {
+                        row.key != *key
+                    }
+                });
+                let label = if self.early.as_ref().is_some_and(|(id, _)| id == key) {
+                    self.early.take().map(|(_, label)| label)
+                } else if both && cfg.origin(*key) == "mic" {
+                    Some(cfg.input.mic_label.clone())
+                } else if cfg.origin(*key) == "system" {
+                    Some(cfg.input.system_label.clone())
+                } else {
+                    None
+                };
                 self.rows.push_back(Row {
                     key: *key,
+                    label,
                     pending: !done || route.is_some(),
                     text: text.clone(),
                     translation: None,
@@ -99,6 +138,13 @@ impl Display {
                         overlay.remove(&old.key.to_string())?;
                     }
                 }
+            }
+            Event::Speaker(key, label) => {
+                if let Some(row) = self.rows.iter_mut().find(|r| r.key == *key) {
+                    row.label = Some(label.clone());
+                }
+                // A partial can still be visible when the embedding beats final ASR.
+                self.early = Some((*key, label.clone()));
             }
             Event::Translated(key, _) | Event::Fallback(key) => {
                 if let Some(row) = self
@@ -120,6 +166,17 @@ impl Display {
         }
         self.paint(cfg)
     }
+    pub fn labeled(&self, key: u64, text: &str) -> String {
+        match self
+            .rows
+            .iter()
+            .find(|row| row.key == key)
+            .and_then(|row| row.label.as_ref())
+        {
+            Some(label) => format!("{label}: {text}"),
+            None => text.to_owned(),
+        }
+    }
     fn paint(&mut self, cfg: &Config) -> Result<()> {
         if let Some(overlay) = &self.overlay {
             for old in self.rows.iter().filter(|r| r.remaining(cfg).is_zero()) {
@@ -135,12 +192,17 @@ impl Display {
                 }
                 let ttl = row.remaining(cfg);
                 if !ttl.is_zero() {
-                    overlay.upsert(cfg.caption(
-                        &row.key.to_string(),
-                        &row.text,
-                        row.translation.as_deref(),
-                        ttl,
-                    )?)?;
+                    overlay.upsert(
+                        cfg.caption(
+                            &row.key.to_string(),
+                            &self.labeled(row.key, &row.text),
+                            row.translation
+                                .as_deref()
+                                .map(|text| self.labeled(row.key, text))
+                                .as_deref(),
+                            ttl,
+                        )?,
+                    )?;
                 }
             }
         }
@@ -150,6 +212,27 @@ impl Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dual_labels_follow_finals_and_late_updates() -> Result<()> {
+        let mut d = Display::default();
+        let mut cfg = Config::default();
+        cfg.input.source = "both".into();
+        d.update(&cfg, &Event::Original(1, "one".into(), true, None))?;
+        d.update(&cfg, &Event::Original(2, "two".into(), false, None))?;
+        d.update(&cfg, &Event::Speaker(2, "Ana".into()))?;
+        d.update(&cfg, &Event::Original(2, "two".into(), true, Some("en-es")))?;
+        assert_eq!(d.labeled(1, "one"), "You: one");
+        assert_eq!(d.labeled(2, "two"), "Ana: two");
+        d.update(&cfg, &Event::Original(4, "four".into(), true, None))?;
+        d.update(&cfg, &Event::Translated(2, "dos".into()))?;
+        assert_eq!(d.rows.len(), 2);
+        assert_eq!(d.labeled(4, "four"), "Remote: four");
+        d.update(&cfg, &Event::Speaker(4, "Bob".into()))?;
+        assert_eq!(d.labeled(4, "four"), "Bob: four");
+        assert_eq!(d.labeled(1, "one"), "You: one");
+        Ok(())
+    }
+
     #[test]
     fn translation_only_does_not_flash_source() -> Result<()> {
         let mut d = Display::default();

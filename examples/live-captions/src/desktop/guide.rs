@@ -55,7 +55,7 @@ impl Guide {
             tx,
             Action::Preview,
         );
-        let (first, input) = step("1", tr("Choose a microphone", "Elige un micrófono"), &voice);
+        let (first, input) = step("1", tr("Choose input", "Elegir entrada"), &voice);
         let (second, size) = step(
             "2",
             tr("Set up local models", "Prepara los modelos locales"),
@@ -67,8 +67,8 @@ impl Guide {
             &test,
         );
         hint.set_text(tr(
-            "Test without recording. Start the microphone when ready.",
-            "Prueba sin grabar. Inicia el micrófono cuando quieras.",
+            "Test without recording. Start capture when ready.",
+            "Prueba sin grabar. Inicia la captura cuando quieras.",
         ));
         page.append(&first);
         page.append(&second);
@@ -148,7 +148,11 @@ impl Guide {
             };
             label.set_text(&text);
         }
-        let input = if cfg.mic == "default" {
+        let input = if cfg.input.source == "both" {
+            tr("Microphone + System audio", "Micrófono + Audio del sistema")
+        } else if cfg.input.source == "system" {
+            tr("System audio", "Audio del sistema")
+        } else if cfg.mic == "default" {
             tr("System microphone", "Micrófono del sistema")
         } else {
             &cfg.mic

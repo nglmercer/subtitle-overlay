@@ -141,6 +141,9 @@ pub fn denoiser(cfg: &Config) -> Option<&'static str> {
 fn selected(cfg: &Config, speech: bool) -> Vec<Artifact> {
     if speech {
         let mut files: Vec<_> = artifacts("onnx/fluid/").collect();
+        if cfg.diarize() {
+            files.extend(artifacts(crate::speaker::MODEL));
+        }
         if let Some(path) = denoiser(cfg) {
             files.extend(artifacts(path));
         }

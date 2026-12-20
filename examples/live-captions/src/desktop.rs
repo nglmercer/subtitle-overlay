@@ -62,7 +62,7 @@ impl Phase {
             Self::Off => tr("Microphone off", "Micrófono apagado"),
             Self::Starting => tr("Starting local engines…", "Iniciando motores locales…"),
             Self::Live => tr("Listening · on this device", "Escuchando · en este equipo"),
-            Self::Reconnecting => tr("Reconnecting microphone…", "Reconectando micrófono…"),
+            Self::Reconnecting => tr("Reconnecting audio…", "Reconectando audio…"),
         }
     }
 }
@@ -345,8 +345,8 @@ impl State {
                 );
                 self.screen.preview(&self.view.form.read(&self.cfg)?)?;
                 self.view.status.set_text(tr(
-                    "Preview · microphone off",
-                    "Vista previa · micrófono apagado",
+                    "Preview · capture off",
+                    "Vista previa · captura desactivada",
                 ));
             }
             Action::Setup | Action::Install => self.prepare(matches!(action, Action::Setup))?,
@@ -356,7 +356,7 @@ impl State {
     fn prepare(&mut self, setup: bool) -> Result<()> {
         ensure!(
             self.session.is_none(),
-            tr("Stop the microphone first", "Detén el micrófono primero")
+            tr("Stop capture first", "Detén la captura primero")
         );
         self.edit(None)?;
         self.view.form.reset();
@@ -405,8 +405,8 @@ impl State {
             self.profile.save(&cfg)?;
             self.view.navigate(Page::Voice, &self.cfg, self.phase);
             self.view.status.set_text(tr(
-                "Ready · start the microphone when you like",
-                "Todo listo · inicia el micrófono cuando quieras",
+                "Ready · start capture when you like",
+                "Todo listo · inicia la captura cuando quieras",
             ));
         } else {
             self.view
@@ -416,7 +416,8 @@ impl State {
         Ok(())
     }
     fn sample(&mut self) {
-        let has_caption = self.session.is_some() && self.screen.latest(&self.cfg).is_some();
+        let latest = self.screen.latest(&self.cfg);
+        let has_caption = self.session.is_some() && latest.is_some();
         if !self.redraw && self.had_caption == has_caption {
             return;
         }
@@ -426,8 +427,9 @@ impl State {
             .wave
             .set_opacity(if has_caption { 0.2 } else { 1. });
         let (original, translation) = if self.session.is_some() {
-            self.screen
-                .latest(&self.cfg)
+            latest
+                .as_ref()
+                .map(|(text, translation)| (text.as_str(), translation.as_deref()))
                 .unwrap_or((self.phase.status(), None))
         } else {
             (crate::display::SAMPLE.0, Some(crate::display::SAMPLE.1))

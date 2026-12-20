@@ -158,7 +158,28 @@ Before acceleration, single-pass tests of three synthetic phrases with partials 
 | 4 | 2456 | 2304 | 2087 |
 | 6 | 2122 | 2234 | 2011 |
 
-The default caps the encoder at six threads. These three measurements per setting exclude capture, segmentation, translation and rendering. They are insufficient for p95 reporting. The full pipeline needs a new p95 latency measurement. Frequent partial decoding increases work. Disable advances on slower machines. The client has no simultaneous-speaker separation.
+The default caps the encoder at six threads. These three measurements per setting exclude capture, segmentation, translation and rendering. They are insufficient for p95 reporting. The full pipeline needs a new p95 latency measurement. Frequent partial decoding increases work. Disable advances on slower machines.
+
+## System audio and remote speakers
+
+On the AMD BC-250, playback of a 16 kHz speech WAV through the default Bluetooth sink produced two Spanish finals with English translations through the dictionary and Marian. A second run used two temporary virtual sinks. The microphone path consumed one monitor while PipeWire captured the other sink. The live overlay accepted IDs 2, 1 and 4 with Remote, You and Remote prefixes. A separate per-application test linked the recorder to the playback stream by PipeWire serial.
+
+In an alternating replay of two recorded voices, the Spanish recording produced two speech segments per turn and the English recording produced one. Native PipeWire and PulseAudio monitor capture both yielded 1, 1, 2, 1, 1, 2. A separate process loaded the enrolled Spanish reference by name. These checks reused recordings. A clipped single word in a longer version of the English sample produced a spurious third cluster. Simultaneous speech within one segment receives one label, typically the dominant voice in the excerpt. The client cannot separate overlapping voices in the same input.
+
+### Speaker extraction and inference
+
+Warm release medians in milliseconds on the BC-250, one warm-up and five measured calls per stage. Each WAV represents a single closed segment. Fluid uses the entire Spanish fixture. Tiny translates the harness's fixed sentences independently. RTF divides speaker extraction time by the full input duration.
+
+| Segment | ERes2Net CPU | Speaker RTF | Fluid CPU | Tiny ES → EN | Tiny EN → ES |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 s | 55.84 | 0.0279 | 323 | 165 | 133 |
+| 4 s | 77.06 | 0.0193 | 585 | 203 | 143 |
+
+Full four-second speaker inference took 146–162 ms in initial runs. The final worker uses one centered excerpt of up to two seconds per closed segment. Across the two final runs extraction ranged from 53.32 to 80.66 ms. The benchmark includes filterbank generation and normalization. Prepare the optional model with `target/release/live-captions prepare --source system --diarize` to include this stage in `bench::benchmark`.
+
+### Capture latency
+
+Four repetitions of the same WAV played into a virtual microphone with CPU ASR, original-only mode and partials disabled measured playback launch through final overlay submission. The existing release binary took 2898, 2856, 2944 and 2931 ms. The modified client took 3039, 2969, 2956 and 2921 ms. The median increased by 48 ms, below the 150 ms budget. This includes the spoken phrase and endpoint delay. Physical microphone and display scanout latency were outside this measurement.
 
 ## Reproduce
 

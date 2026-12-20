@@ -2,7 +2,7 @@
 
 [Download for Linux](https://github.com/nglmercer/subtitle-overlay/releases/latest) · [Guía en español](docs/DESKTOP.md) · [Rust and C API](docs/LIBRARY.md) · [Desktop compatibility](docs/BACKENDS.md)
 
-Display captions over other Linux applications while clicks, scrolling and keyboard focus stay with the application underneath. Use the **Rust library** to display your own text, or run **Live Captions** to transcribe a microphone and translate Spanish and English locally.
+Display captions over other Linux applications while clicks, scrolling and keyboard focus stay with the application underneath. Use the **Rust library** to display your own text, or run **Live Captions** to transcribe microphone or system audio and translate Spanish and English locally.
 
 ![A Spanish subtitle with its English translation over an audio waveform in a fullscreen Wayland player](docs/wayland.png)
 
@@ -13,7 +13,7 @@ Display captions over other Linux applications while clicks, scrolling and keybo
 | I want to… | First step |
 | --- | --- |
 | See a caption without downloading models | Run `./bin/timed` from the [Linux archive](docs/INSTALL.md) |
-| Translate my microphone | [Install Live Captions](docs/INSTALL.md) and follow [Quick setup](#desktop-application) |
+| Translate live audio | [Install Live Captions](docs/INSTALL.md) and follow [Quick setup](#desktop-application) |
 | Process a WAV or collect timing events | Use the [command line](examples/live-captions/README.md) |
 | Show captions from my own program | [Embed the renderer](#try-the-library) or [link the C library](docs/LIBRARY.md#c-abi-v1) |
 | Use GNOME Wayland | Install the [GNOME Shell 51 extension](integrations/gnome-shell/README.md) |
@@ -26,10 +26,12 @@ X11 needs a compositor and input shapes. Wayland needs Layer Shell or the GNOME 
 
 The GTK4 desktop app has English and Spanish controls. **Auto**, **EN** and **ES** change the interface. Speech detection stays automatic.
 
-1. Open **Guide → Choose input**. Select the microphone, caption mode and translation size. Start with Tiny for low latency.
+1. Open **Guide → Choose input**. Select **Microphone**, **System audio**, or **Microphone + System audio**, then choose the caption mode and translation size. Start with Tiny for low latency.
 2. Press **F1**, then **Prepare & save**. A new Tiny installation downloads about 1.36 GB. Preparation checks ONNX Runtime and verifies model files. The microphone stays off.
 3. Choose the monitor and position in **Display**, then the font and colors in **Text style**. **Alt+P** tests the overlay without recording. Save with **Ctrl+S**.
-4. Click **Start microphone**. Pause between sentences. **Stop microphone** releases the source. With a compatible tray, closing the window can leave capture running. **Ctrl+Q** quits.
+4. Click **Start capture**. Pause between sentences. **Stop capture** releases the inputs. With a compatible tray, closing the window can leave capture running. **Ctrl+Q** quits.
+
+**System output** follows the default output at startup or uses a selected PulseAudio monitor. On PipeWire, enter `app:SERIAL` to capture one running playback stream. In combined mode, **You** and **Remote** have independent caption lines. Enable **Identify remote speakers** before preparation to download the optional 26.5 MB model. See [speaker labels and enrollment](docs/MODELS.md#remote-speakers).
 
 <details>
 <summary>View setup, display and typography controls</summary>

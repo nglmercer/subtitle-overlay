@@ -1387,6 +1387,7 @@ dependencies = [
  "ort",
  "parakeet-rs",
  "prost",
+ "rustfft",
  "sentencepiece-rs",
  "serde",
  "serde_json",

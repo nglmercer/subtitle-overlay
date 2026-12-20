@@ -38,3 +38,4 @@ onnx/fluid/vocab.txt	93939	d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1
 lid/lid.176.ftz	938013	8f3472cfe8738a7b6099e8e999c3cbfae0dcd15696aac7d7738a8039db603e83	https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.ftz
 onnx/denoise/large.onnx	2089274	1eefebfee4f1f2ce1c8227649d2f4b2873e61323b7c03128cf44762cad828000	https://raw.githubusercontent.com/nglmercer/nnnoiseless/34818a7e25b6e8dc53ba9fcc5c710ec3918af32e/web/public/models/large.onnx
 onnx/denoise/nano.onnx	145200	e1cbd1ee493dd5ee3a2168925b197769d8a287cc5bfd403a1961bf92769af81e	https://raw.githubusercontent.com/nglmercer/nnnoiseless/34818a7e25b6e8dc53ba9fcc5c710ec3918af32e/web/public/models/nano.onnx
+onnx/speaker.onnx	26485264	c4947caf150b8502fdd75bbe4089b971ab1ec42e90ee3ba547faca2cde44d9ee	https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx

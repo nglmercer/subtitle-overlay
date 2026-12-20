@@ -37,6 +37,23 @@ fn benchmark() -> Result<()> {
         .samples::<i16>()
         .map(|s| s.map(|v| v as f32 / 32768.))
         .collect::<Result<Vec<_>, _>>()?;
+    if cfg.models.join(crate::speaker::MODEL).exists() {
+        let mut extractor = crate::speaker::Extractor::open(&cfg, &env)?;
+        let reference = extractor.segment(&pcm)?;
+        let mut times = [0.; 5];
+        for time in &mut times {
+            let start = Instant::now();
+            let vector = extractor.segment(&pcm)?;
+            *time = start.elapsed().as_secs_f64() * 1000.;
+            ensure!(vector == reference, "unstable embedding");
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "eres2net median_ms={:.2} rtf={:.4} samples_ms={times:.2?}",
+            times[2],
+            times[2] * 16. / pcm.len() as f64
+        );
+    }
     let mut fluid = crate::speech::load(&cfg, &env)?;
     measure("fluid", || {
         Ok(fluid.transcribe_samples(pcm.clone(), 16000, 1, None)?.text)

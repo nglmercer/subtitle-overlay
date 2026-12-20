@@ -183,14 +183,14 @@ impl Dashboard {
         let capture = gtk::Stack::new();
         let start = icon_button(
             "audio-input-microphone-symbolic",
-            tr("Start microphone", "Iniciar micrófono"),
+            tr("Start capture", "Iniciar captura"),
             tx,
             Action::Toggle,
         );
         start.add_css_class("primary");
         let stop = icon_button(
             "media-playback-stop-symbolic",
-            tr("Stop microphone", "Detener micrófono"),
+            tr("Stop capture", "Detener captura"),
             tx,
             Action::Toggle,
         );

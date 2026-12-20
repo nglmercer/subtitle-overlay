@@ -29,9 +29,32 @@ target/release/live-captions verify --model tiny --mode bilingual
 
 The CLI flag `--models PATH` overrides the profile's `models` field. That field takes priority over `SUBTITLE_MODELS`. The installed default is `$XDG_DATA_HOME/subtitle-overlay/models`, usually `~/.local/share/subtitle-overlay/models`. A development build can reuse an existing workspace `models/` when the XDG cache is absent.
 
-The [manifest](../examples/live-captions/models.tsv) records the exact relative path, length in bytes, SHA-256 and pinned URL for each of 40 files. The executable embeds the manifest. Preparation writes verified temporary downloads atomically. Loading each engine verifies its own files.
+The [manifest](../examples/live-captions/models.tsv) records the exact relative path, length in bytes, SHA-256 and pinned URL for each of 41 files. The executable embeds the manifest. Preparation writes verified temporary downloads atomically. Loading each engine verifies its own files.
 
 The desktop can retain an initialized engine for 20 seconds after capture stops. Reuse checks its model directory, preset and file metadata including device, inode, size and change time. An incompatible or incomplete model set is discarded. A stopped or failed GPU worker is probed again at the next start. New loads still verify the pinned digests. The original-only mode needs no translation files.
+
+## Remote speakers
+
+Select **System audio** or **Microphone + System audio**, enable **Identify remote speakers** and use **Prepare & save**. The CLI equivalents are
+
+```sh
+target/release/live-captions prepare --source system --diarize --mode original
+target/release/live-captions verify --source system --diarize --mode original
+target/release/live-captions --source both --diarize --mode original
+```
+
+The manifest pins the 26,485,264-byte [3D-Speaker English VoxCeleb ERes2Net model](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx) at `onnx/speaker.onnx`. The Rust front end converts 16 kHz samples to 80 log mel bands with utterance mean subtraction. ONNX Runtime uses CPU to produce one normalized 192-dimensional vector per completed remote segment. For segments longer than two seconds it uses the central two seconds to bound CPU work. Enrollment uses the entire reference up to five seconds. The closest centroid above or at `diarization.similarity_threshold` (default 0.6) receives the segment. Lower values group more voices together. The same threshold applies to enrolled names. After 30 minutes of inactivity a centroid expires. At `diarization.max_speakers` (default 8), a new voice replaces the least recently used centroid.
+
+### Enrollment
+
+Play about five seconds of one person speaking while running the first command, or use the second with a mono PCM16 16 kHz WAV. Each command saves a reference for subsequent sessions.
+
+```sh
+target/release/live-captions enroll --name Alex --source system
+target/release/live-captions enroll --name Sam --file sam.wav
+```
+
+Use `--source mic` to record locally. Live enrollment records five seconds. File enrollment uses the first five seconds and requires at least two. Only the embedding is saved under `$XDG_DATA_HOME/subtitle-overlay/speakers/` (normally `~/.local/share/subtitle-overlay/speakers/`). Remove the name from `[speakers.enrolled]` in the profile and delete its JSON file to erase a reference. Numbered labels are session-local. Short turns, noise and overlapping voices can cause assignment errors.
 
 ## Speech
 

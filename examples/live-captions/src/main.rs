@@ -13,6 +13,7 @@ mod i18n;
 mod language;
 mod models;
 mod phrases;
+mod speaker;
 mod speech;
 mod translate;
 #[cfg(feature = "desktop")]
@@ -60,6 +61,8 @@ fn show_help() {
   live-captions [gui|prepare|verify|preview|install]
   live-captions translate es-en|en-es {text}
   live-captions --file WAV | --mic {device}
+  live-captions --source mic|system|both [--system MONITOR|app:SERIAL] [--diarize]
+  live-captions enroll --name NAME [--file WAV | --source mic|system]
 
 {options}
   --config {path}  --models {path}
@@ -105,6 +108,9 @@ fn main() -> Result<()> {
     let mode = take("--mode")?;
     let file = take("--file")?.map(PathBuf::from);
     let noise_reduction = take("--noise-reduction")?;
+    let source = take("--source")?;
+    let system = take("--system")?;
+    let name = take("--name")?;
     let mic = take("--mic")?;
     let mut flag = |arg: &str| {
         if let Some(i) = args.iter().position(|s| s == arg) {
@@ -114,18 +120,18 @@ fn main() -> Result<()> {
             false
         }
     };
+    let diarize = flag("--diarize");
     let headless = flag("--no-overlay");
     let metrics = flag("--metrics");
     let dump = flag("--print-text");
     let no_partials = flag("--no-partials");
-    let command = args
-        .first()
-        .map(String::as_str)
-        .unwrap_or(if mic.is_some() || file.is_some() {
+    let command = args.first().map(String::as_str).unwrap_or(
+        if source.is_some() || mic.is_some() || file.is_some() {
             "run"
         } else {
             "gui"
-        });
+        },
+    );
     if command == "--help" || command == "-h" {
         show_help();
         return Ok(());
@@ -166,7 +172,22 @@ fn main() -> Result<()> {
     if let Some(mode) = mode {
         cfg.mode = mode
     }
-    let capture = mic.is_some();
+    let capture = source.is_some() || mic.is_some();
+    if let Some(source) = source {
+        cfg.input.source = source;
+    } else if file.is_some() && cfg.input.source == "both" {
+        cfg.input.source = "system".into();
+    } else if mic.is_some() {
+        cfg.input.source = "mic".into();
+    }
+    if let Some(system) = system {
+        cfg.input.system = system;
+    }
+    cfg.diarization.enabled |= diarize;
+    anyhow::ensure!(
+        cfg.input.source != "both" || (file.is_none() && command != "enroll"),
+        "Choose a single source for replay or enrollment"
+    );
     if let Some(mic) = mic {
         cfg.mic = mic
     }
@@ -175,6 +196,16 @@ fn main() -> Result<()> {
     }
     cfg.validate()?;
     match command {
+        "enroll" => {
+            let mut saved = Config::load(&path)?;
+            speaker::enroll(
+                &cfg,
+                &mut saved,
+                &path,
+                name.context("Use --name NAME")?,
+                file.as_deref(),
+            )
+        }
         "install" => install(),
         "prepare" | "verify" => {
             let mut last = usize::MAX;
@@ -244,11 +275,11 @@ fn main() -> Result<()> {
                         if metrics {
                             println!(
                                 "{}",
-                                serde_json::json!({"id":id,"final":done,"route":route})
+                                serde_json::json!({"id":id,"final":done,"route":route,"source":cfg.origin(id)})
                             );
                         }
                         if dump {
-                            println!("{text}");
+                            println!("{}", screen.labeled(id, &text));
                         }
                     }
                     Event::Translated(id, text) => {
@@ -256,7 +287,14 @@ fn main() -> Result<()> {
                             println!("{}", serde_json::json!({"id":id,"translated":true}));
                         }
                         if dump {
-                            println!("{text}");
+                            println!("{}", screen.labeled(id, &text));
+                        }
+                    }
+                    Event::Speaker(id, label) => {
+                        if metrics && !dump {
+                            println!("{}", serde_json::json!({"id":id,"speaker_resolved":true}));
+                        } else if dump && metrics {
+                            println!("{}", serde_json::json!({"id":id,"speaker":label}));
                         }
                     }
                     Event::Fallback(_) => {}

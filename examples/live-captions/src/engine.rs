@@ -42,7 +42,7 @@ impl SpeechStatus {
                 )
             ),
             Self::Listening => tr("Listening", "Escuchando").into(),
-            Self::Reconnecting => tr("Reconnecting microphone", "Reconectando micrófono").into(),
+            Self::Reconnecting => tr("Reconnecting audio", "Reconectando audio").into(),
         }
     }
 
@@ -73,6 +73,7 @@ pub enum Event {
     Progress(bool, String, Option<f64>),
     Original(u64, String, bool, Option<&'static str>),
     Translated(u64, String),
+    Speaker(u64, String),
     Fallback(u64),
     End(Result<()>),
 }
@@ -170,11 +171,7 @@ struct Request {
 
 // Keep lossless backpressure for finals while allowing Stop to release the
 // audio source even if the recognizer is still loading or stalled.
-fn send_final(
-    tx: &mpsc::SyncSender<Segment>,
-    mut segment: Segment,
-    active: impl Fn() -> bool,
-) -> bool {
+fn send_final<T>(tx: &mpsc::SyncSender<T>, mut segment: T, active: impl Fn() -> bool) -> bool {
     while active() {
         match tx.try_send(segment) {
             Ok(()) => return true,
@@ -208,6 +205,7 @@ fn run(
     );
     let env = translate::runtime()?;
     let pending = AtomicUsize::new(0);
+    let capture_failed = AtomicBool::new(false);
     thread::scope(|scope| -> Result<()> {
         let (send_mt, mt) = mpsc::sync_channel::<Request>(2);
 
@@ -229,40 +227,79 @@ fn run(
             }
         }
         let _cancel = Cancel(stop);
-        let (send_audio, audio) = mpsc::sync_channel::<Segment>(2);
+        let (send_audio, audio) = mpsc::sync_channel::<(bool, Segment)>(2);
+        let (jobs, requests) = mpsc::sync_channel::<(u64, Vec<f32>)>(2);
+        let speaker_worker = if cfg.diarize() {
+            let mut extractor = crate::speaker::Extractor::open(cfg, &env)?;
+            let mut cluster = crate::speaker::Cluster::load(cfg)?;
+            Some(scope.spawn(move || {
+                for (id, pcm) in requests {
+                    if !active() {
+                        break;
+                    }
+                    match extractor.segment(&pcm).and_then(|v| cluster.assign(cfg, v)) {
+                        Ok(label) => {
+                            let _ = tx.send(Event::Speaker(id, label));
+                        }
+                        Err(e) => progress(tx, true, format!("Speaker: {e}"), None),
+                    }
+                }
+            }))
+        } else {
+            None
+        };
+
         let env = &env;
         let outstanding = &pending;
         let replay = file.is_some();
-        let capture = scope.spawn(move || {
-            let mut deliver = |segment: Segment| {
-                if !active() {
-                    return false;
+        let both = cfg.input.source == "both";
+        let mut captures = Vec::new();
+        let capture_failed = &capture_failed;
+        for remote in [false, true] {
+            if !both && remote != (cfg.input.source == "system") {
+                continue;
+            }
+            let send_audio = send_audio.clone();
+            let file = file.as_deref();
+            let mut input = cfg.clone();
+            input.input.source = if remote { "system" } else { "mic" }.into();
+            captures.push(scope.spawn(move || {
+                let active = || active() && !capture_failed.load(Ordering::Acquire);
+                let mut deliver = |segment: Segment| {
+                    if !active() {
+                        return false;
+                    }
+                    if segment.complete {
+                        outstanding.fetch_add(1, Ordering::AcqRel);
+                        return send_final(&send_audio, (remote, segment), active);
+                    }
+                    if outstanding
+                        .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed)
+                        .is_ok()
+                        && send_audio.try_send((remote, segment)).is_err()
+                    {
+                        outstanding.fetch_sub(1, Ordering::AcqRel);
+                    }
+                    true
+                };
+                let result = audio::capture(
+                    env,
+                    &input,
+                    file,
+                    &live.interval,
+                    active,
+                    &mut deliver,
+                    |s| {
+                        let _ = tx.send(Event::Speech(s));
+                    },
+                );
+                if result.is_err() {
+                    capture_failed.store(true, Ordering::Release);
                 }
-                if segment.complete {
-                    outstanding.fetch_add(1, Ordering::AcqRel);
-                    return send_final(&send_audio, segment, active);
-                }
-                if outstanding
-                    .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed)
-                    .is_ok()
-                    && send_audio.try_send(segment).is_err()
-                {
-                    outstanding.fetch_sub(1, Ordering::AcqRel);
-                }
-                true
-            };
-            audio::capture(
-                env,
-                cfg,
-                file.as_deref(),
-                &live.interval,
-                active,
-                &mut deliver,
-                |s| {
-                    let _ = tx.send(Event::Speech(s));
-                },
-            )
-        });
+                result
+            }));
+        }
+        drop(send_audio);
         let fallback = |err: &anyhow::Error| {
             let _ = tx.send(Event::Speech(SpeechStatus::CpuFallback(err.to_string())));
         };
@@ -294,11 +331,14 @@ fn run(
         }
         let detector = std::cell::OnceCell::new();
         let detector = || detector.get_or_init(|| Detector::load(&cfg.models).unwrap_or_default());
-        let mut id = 1;
-        let mut previous = None;
-        let mut mixed = false;
+        // Odd/even keys keep partial revisions and late replies on their source.
+        let mut ids = [1, if both { 2 } else { 1 }];
+        let mut history = [(None, false); 2];
         let mut failure = None;
-        for segment in audio.iter() {
+        for (remote, segment) in audio.iter() {
+            let lane = usize::from(remote);
+            let id = ids[lane];
+            let (mut previous, mut mixed) = history[lane];
             if !active() {
                 break;
             }
@@ -319,6 +359,13 @@ fn run(
                 },
                 None,
             );
+            if remote
+                && segment.complete
+                && cfg.diarize()
+                && jobs.try_send((id, segment.pcm.clone())).is_err()
+            {
+                progress(tx, true, "Speaker queue full", None);
+            }
             let start = Instant::now();
             let outcome = (|| -> Result<String> {
                 if let Some(worker) = gpu.as_mut() {
@@ -424,16 +471,25 @@ fn run(
                 }
             }
             if segment.complete {
-                id += 1;
-                previous = None;
-                mixed = false;
+                ids[lane] += if both { 2 } else { 1 };
+                history[lane] = (None, false);
+            } else {
+                history[lane] = (previous, mixed);
             }
         }
         drop(audio);
         drop(send_mt);
-        capture
-            .join()
-            .map_err(|_| anyhow::anyhow!(tr("Audio stopped", "Audio detenido")))??;
+        drop(jobs);
+        for capture in captures {
+            capture
+                .join()
+                .map_err(|_| anyhow::anyhow!(tr("Audio stopped", "Audio detenido")))??;
+        }
+        if let Some(worker) = speaker_worker {
+            worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("Speaker worker stopped"))?;
+        }
         worker
             .join()
             .map_err(|_| anyhow::anyhow!(tr("Translation worker stopped", "Traductor detenido")))?;

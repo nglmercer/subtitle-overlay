@@ -25,6 +25,7 @@ ureq = "3"
 tempfile = "3"
 fasttext-pure-rs = "0.1.0"
 whatlang = "0.18"
+rustfft = "6"
 hound = "3"
 nnnoiseless = { git = "https://github.com/nglmercer/nnnoiseless", rev = "34818a7e25b6e8dc53ba9fcc5c710ec3918af32e", default-features = false, features = ["engine"] }
 libloading = "0.9"

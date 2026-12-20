@@ -12,6 +12,7 @@ use ort::{
 };
 use std::{path::Path, thread, time::Duration};
 
+mod input;
 mod noise;
 
 const FRAME: usize = 512;
@@ -90,7 +91,7 @@ impl Endpoint {
         None
     }
 }
-fn microphone(cfg: &Config) -> Result<Simple> {
+fn pulse(device: &str) -> Result<Simple> {
     let spec = Spec {
         format: Format::S16NE,
         channels: 1,
@@ -100,7 +101,7 @@ fn microphone(cfg: &Config) -> Result<Simple> {
         None,
         tr("Live Captions", "Subtítulos en vivo"),
         Direction::Record,
-        (cfg.mic != "default").then_some(&cfg.mic),
+        (device != "default").then_some(device),
         tr("Speech", "Voz"),
         &spec,
         None,
@@ -112,12 +113,7 @@ fn microphone(cfg: &Config) -> Result<Simple> {
             minreq: u32::MAX,
         }),
     )
-    .map_err(|e| {
-        anyhow::anyhow!(
-            "{} · {e}",
-            tr("Microphone unavailable", "Micrófono no disponible")
-        )
-    })
+    .map_err(|e| anyhow::anyhow!("{} · {e}", tr("Input unavailable", "Entrada no disponible")))
 }
 pub fn capture(
     env: &Environment,
@@ -160,18 +156,7 @@ pub fn capture(
     };
     let mut samples = [0.; FRAME];
     if let Some(path) = file {
-        let mut reader = hound::WavReader::open(path)?;
-        let fmt = reader.spec();
-        ensure!(
-            fmt.channels == 1
-                && fmt.sample_rate == 16000
-                && fmt.bits_per_sample == 16
-                && fmt.sample_format == hound::SampleFormat::Int,
-            tr(
-                "Use a mono 16 kHz, 16-bit PCM WAV file",
-                "Se necesita WAV PCM mono de 16 kHz y 16 bits"
-            )
-        );
+        let mut reader = wav(path)?;
         let mut stream = reader.samples::<i16>();
         while running() {
             let mut read = 0;
@@ -201,16 +186,9 @@ pub fn capture(
         let mut failures = 0;
         while running() {
             let result = (|| -> Result<()> {
-                let mic = microphone(cfg)?;
+                let input = input::Input::open(cfg, cfg.input.source == "system")?;
                 state(SpeechStatus::Listening);
-                let mut raw = [0u8; FRAME * 2];
-                while running() {
-                    mic.read(&mut raw).map_err(|e| {
-                        anyhow::anyhow!(
-                            "{} · {e}",
-                            tr("Capture interrupted", "Captura interrumpida")
-                        )
-                    })?;
+                while let Some(raw) = input.read(&running)? {
                     if !running() {
                         return Ok(());
                     }
@@ -288,6 +266,48 @@ pub fn sources() -> Vec<String> {
     ctx.disconnect();
     let list = devices.borrow().clone();
     list
+}
+
+fn wav(path: &Path) -> Result<hound::WavReader<std::io::BufReader<std::fs::File>>> {
+    let reader = hound::WavReader::open(path)?;
+    let fmt = reader.spec();
+    ensure!(
+        fmt.channels == 1
+            && fmt.sample_rate == 16000
+            && fmt.bits_per_sample == 16
+            && fmt.sample_format == hound::SampleFormat::Int,
+        tr(
+            "Use a mono 16 kHz, 16-bit PCM WAV file",
+            "Se necesita WAV PCM mono de 16 kHz y 16 bits"
+        )
+    );
+
+    Ok(reader)
+}
+pub fn reference(cfg: &Config, file: Option<&Path>) -> Result<Vec<f32>> {
+    if let Some(path) = file {
+        return Ok(wav(path)?
+            .samples::<i16>()
+            .take(80000)
+            .map(|v| v.map(|x| x as f32 / 32768.))
+            .collect::<Result<_, _>>()?);
+    }
+    let input = input::Input::open(cfg, cfg.input.source == "system")?;
+    eprintln!("Recording five seconds for enrollment…");
+    let mut pcm = Vec::new();
+    let start = std::time::Instant::now();
+    while pcm.len() < 80000 {
+        let Some(raw) = input.read(&|| start.elapsed() < Duration::from_secs(10))? else {
+            anyhow::bail!("No audio received")
+        };
+        pcm.extend(
+            raw.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_ne_bytes(*b) as f32 / 32768.),
+        );
+    }
+    Ok(pcm)
 }
 
 #[cfg(test)]

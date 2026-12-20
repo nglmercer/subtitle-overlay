@@ -26,7 +26,49 @@ pub fn path() -> PathBuf {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
+pub struct Input {
+    pub source: String,
+    pub system: String,
+    pub mic_label: String,
+    pub system_label: String,
+}
+impl Default for Input {
+    fn default() -> Self {
+        Self {
+            source: "mic".into(),
+            system: "default".into(),
+            mic_label: "You".into(),
+            system_label: "Remote".into(),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Diarization {
+    pub enabled: bool,
+    pub similarity_threshold: f32,
+    pub max_speakers: usize,
+}
+impl Default for Diarization {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            similarity_threshold: 0.6,
+            max_speakers: 8,
+        }
+    }
+}
+#[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Speakers {
+    pub enrolled: std::collections::BTreeMap<String, PathBuf>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub input: Input,
+    pub diarization: Diarization,
+    pub speakers: Speakers,
     pub language: Language,
     pub mic: String,
     pub noise_reduction: String,
@@ -81,6 +123,9 @@ impl Default for Config {
             });
         Self {
             language: Language::System,
+            input: Input::default(),
+            diarization: Diarization::default(),
+            speakers: Speakers::default(),
             mic: "default".into(),
             noise_reduction: "rnnoise".into(),
             speech_device: "vulkan".into(),
@@ -147,7 +192,35 @@ impl Config {
             0
         }
     }
+    pub fn origin(&self, id: u64) -> &'static str {
+        match self.input.source.as_str() {
+            "both" if id % 2 == 1 => "mic",
+            "mic" => "mic",
+            _ => "system",
+        }
+    }
+    pub fn diarize(&self) -> bool {
+        self.input.source != "mic" && self.diarization.enabled
+    }
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            matches!(self.input.source.as_str(), "mic" | "system" | "both")
+                && !self.input.system.trim().is_empty()
+                && !self.input.system.contains('\0'),
+            "Invalid audio source"
+        );
+        ensure!(
+            [&self.input.mic_label, &self.input.system_label]
+                .into_iter()
+                .chain(self.speakers.enrolled.keys())
+                .all(|s| !s.trim().is_empty() && !s.chars().any(char::is_control)),
+            "Invalid speaker label"
+        );
+        ensure!(
+            self.diarization.max_speakers > 0
+                && (0.0..=1.0).contains(&self.diarization.similarity_threshold),
+            "Invalid diarization settings"
+        );
         ensure!(
             matches!(self.speech_device.as_str(), "vulkan" | "cpu"),
             tr("Invalid speech backend", "Aceleración de voz no válida")
@@ -206,7 +279,6 @@ impl Config {
         ))?;
         Ok(())
     }
-    #[cfg(any(test, feature = "desktop"))]
     pub fn save(&self, path: &Path) -> Result<()> {
         use std::io::Write;
         self.validate()?;
@@ -301,7 +373,10 @@ impl Config {
     }
     #[cfg(feature = "desktop")]
     pub fn needs_restart(&self, other: &Self) -> bool {
-        self.mic != other.mic
+        self.input != other.input
+            || self.diarization != other.diarization
+            || self.speakers != other.speakers
+            || self.mic != other.mic
             || self.noise_reduction != other.noise_reduction
             || self.models != other.models
             || self.speech_device != other.speech_device

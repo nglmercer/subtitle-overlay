@@ -14,9 +14,15 @@ flowchart LR
     Backend --> X11[X11]
     Backend --> WL[Wayland]
     Backend --> GN[GNOME integration]
-    Audio[PulseAudio or WAV] --> Filter[Optional noise reduction] --> VAD[Silero VAD ONNX]
+    Mic[PulseAudio microphone] --> Audio[Mono 16 kHz PCM16 per input]
+    System[PipeWire sink or app / PulseAudio monitor] --> Audio
+    WAV[WAV replay] --> Audio
+    Audio --> Filter[Optional noise reduction] --> VAD[Silero VAD ONNX]
     Audio -->|Original PCM| Segments
     VAD -->|Speech boundaries| Segments --> ASR[Fluid Speech · Vulkan or ONNX CPU]
+    Segments -->|Remote finals only| Embed[EREs2Net ONNX CPU]
+    Embed --> Cluster[Cosine clustering and enrolled references]
+    Cluster -->|Speaker update by caption ID| CAP
     ASR --> Route[Language routing]
     Route --> Dictionary[Short ES/EN phrases]
     Dictionary --> CAP
@@ -55,6 +61,10 @@ Bound image allocations, queue length, active captions, text size and glyph cach
 ## Capture and inference
 
 The Rust client uses separate audio, recognition and translation threads. They communicate through bounded queues. GTK stays on the main thread. Each capture generation owns an event receiver, so replacing a session disconnects stale responses.
+
+PipeWire capture uses `pw-dump` to resolve the output or application and `pw-record` to stream resampled PCM. PulseAudio handles microphones and monitor fallback. Each input owns its filter, Silero state, endpoint and language history. Tagged segments share the recognizer and translator. In combined mode odd IDs identify the microphone and even IDs identify system audio. Each source replaces its own row. A translation for a retired ID cannot replace the other source.
+
+A separate CPU worker receives original remote PCM through a two-slot queue at final recognition dispatch. It takes one centered excerpt of up to two seconds. Recognition receives all samples. Speaker results can arrive before the transcript or relabel a visible row without extending its lifetime. Partials and overload use the configured source label. Each session starts fresh centroids and loads any enrolled references.
 
 Segmentation starts during model loading. Finals apply backpressure to the two-slot audio queue, with cancellation checks even while the queue is full. The translation queue holds two requests. File input waits for space. A live request that cannot be queued falls back to its original transcript. Translation-only mode keeps pending text hidden. The display retains at most two caption IDs and applies the remaining lifetime when a translation arrives.
 

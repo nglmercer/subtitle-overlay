@@ -2,7 +2,7 @@
 
 [Desktop installation](../../docs/INSTALL.md) · [Guía de escritorio](../../docs/DESKTOP.md) · [Model files](../../docs/MODELS.md) · [Example TOML](config.example.toml)
 
-The Rust client accepts mono 16 kHz PCM16 WAV files or PulseAudio sources, including PipeWire's PulseAudio server. It draws native captions or emits events without opening a display. Audio processing runs locally.
+The Rust client accepts mono 16 kHz PCM16 WAV files or live microphone and system audio. It draws native captions or emits events without opening a display. Audio processing runs locally.
 
 ## Build
 
@@ -38,6 +38,18 @@ RNNoise runs by default on microphone and WAV input. Try FastEnhancer Nano for a
 ```
 
 Silero checks the filtered signal and requires two consecutive 32 ms speech blocks to start a caption. The recognizer receives the original audio, including the pre-roll. All filters buffer one extra 32 ms block. Off keeps speech detection active.
+
+## System and application audio
+
+```sh
+"$bin" --source system
+"$bin" --source both --mic default --system default
+"$bin" --source system --file sample.wav --diarize --no-overlay --print-text
+```
+
+Use `pactl list short sources` to find a `*.monitor` for `--system`. With PipeWire utilities installed the client prefers native sink capture. To target an active playback stream, find its `object.serial` under `Stream/Output/Audio` in `pw-dump` and pass `--system app:1234` with that serial. Application serials last for the lifetime of the stream. If the stream closes, select its new serial.
+
+The [sample profile](config.example.toml) includes source labels, thresholds and speaker settings. [Prepare the speaker model](../../docs/MODELS.md#remote-speakers) before using `--diarize`. A single WAV uses the remote path when the saved source is both. Use `--source mic` to override that choice.
 
 ## Replay a file or start the microphone
 

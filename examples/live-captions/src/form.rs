@@ -23,6 +23,9 @@ pub struct Form {
     pub widget: gtk::Stack,
     edited: Rc<Cell<Option<Instant>>>,
     mode: [gtk::ToggleButton; 3],
+    source: gtk::ComboBoxText,
+    system: gtk::ComboBoxText,
+    diarize: gtk::CheckButton,
     mic: gtk::ComboBoxText,
     noise_reduction: gtk::ComboBoxText,
     model: gtk::ComboBoxText,
@@ -66,8 +69,36 @@ impl Form {
             ],
             false,
         );
+        let inputs = columns(&voice);
+        let source = choice(
+            &inputs,
+            tr("Choose input", "Elegir entrada"),
+            &[
+                ("mic", tr("Microphone", "Micrófono")),
+                ("system", tr("System audio", "Audio del sistema")),
+                (
+                    "both",
+                    tr("Microphone + System audio", "Micrófono + Audio del sistema"),
+                ),
+            ],
+        );
+        let system = editable(&inputs, tr("System output", "Salida del sistema"));
+        let diarize = gtk::CheckButton::with_label(tr(
+            "Identify remote speakers",
+            "Identificar hablantes remotos",
+        ));
+        voice.append(&diarize);
         let sources = columns(&voice);
         let mic = editable(&sources, tr("Microphone", "Micrófono"));
+        let output = system.clone();
+        let identify = diarize.clone();
+        let microphone = mic.clone();
+        source.connect_changed(move |source| {
+            let id = value(source);
+            microphone.set_sensitive(id != "system");
+            output.set_sensitive(id != "mic");
+            identify.set_sensitive(id != "mic");
+        });
         let model = choice(
             &sources,
             tr("Translation model", "Modelo de traducción"),
@@ -194,6 +225,9 @@ impl Form {
             widget,
             edited: Rc::new(Cell::new(None)),
             mode,
+            source,
+            system,
+            diarize,
             mic,
             noise_reduction,
             model,
@@ -230,6 +264,8 @@ impl Form {
             button.connect_toggled(move |_| edits.set(Some(Instant::now())));
         }
         for combo in [
+            &self.source,
+            &self.system,
             &self.mic,
             &self.noise_reduction,
             &self.model,
@@ -248,6 +284,9 @@ impl Form {
             let edits = self.edited.clone();
             spin.connect_changed(move |_| edits.set(Some(Instant::now())));
         }
+        let edits = self.edited.clone();
+        self.diarize
+            .connect_toggled(move |_| edits.set(Some(Instant::now())));
         let edits = self.edited.clone();
         self.dynamic_duration
             .connect_toggled(move |_| edits.set(Some(Instant::now())));
@@ -318,7 +357,11 @@ impl Form {
     }
 
     pub fn choices(&self, key: &str, list: &[String]) {
+        if key == "mic" {
+            self.choices("system", list);
+        }
         let (combo, default, label) = match key {
+            "system" => (&self.system, "default", tr("System default", "Del sistema")),
             "mic" => (&self.mic, "default", tr("System default", "Del sistema")),
             "monitor" => (
                 &self.monitor,
@@ -331,7 +374,14 @@ impl Form {
         let current = value(combo);
         combo.remove_all();
         combo.append(Some(default), label);
-        for name in list.iter().filter(|name| *name != default) {
+        for name in list.iter().filter(|name| {
+            *name != default
+                && match key {
+                    "system" => name.ends_with(".monitor"),
+                    "mic" => !name.ends_with(".monitor"),
+                    _ => true,
+                }
+        }) {
             combo.append(Some(name), name);
         }
         set_editable(combo, &current);
@@ -345,6 +395,9 @@ impl Form {
         for (button, pos) in self.placement.iter().zip(POSITIONS) {
             button.set_active(c.placement == pos);
         }
+        self.source.set_active_id(Some(&c.input.source));
+        set_editable(&self.system, &c.input.system);
+        self.diarize.set_active(c.diarization.enabled);
         set_editable(&self.mic, &c.mic);
         self.noise_reduction.set_active_id(Some(&c.noise_reduction));
         self.model.set_active_id(Some(&c.model));
@@ -375,6 +428,15 @@ impl Form {
             models = PathBuf::from(std::env::var_os("HOME").context("HOME")?).join(rest);
         }
         let cfg = Config {
+            input: crate::config::Input {
+                source: value(&self.source),
+                system: value(&self.system),
+                ..base.input.clone()
+            },
+            diarization: crate::config::Diarization {
+                enabled: self.diarize.is_active(),
+                ..base.diarization.clone()
+            },
             mode: selected(&self.mode, MODES).to_owned(),
             mic: value(&self.mic),
             noise_reduction: value(&self.noise_reduction),
@@ -438,6 +500,9 @@ mod tests {
                 tr("All displays", "Todos los monitores")
             );
             assert_eq!(form.read(&cfg)?, cfg);
+            form.source.set_active_id(Some("both"));
+            form.diarize.set_active(true);
+            entry(&form.system).set_text("speaker.monitor");
             entry(&form.mic).set_text("virtual.monitor");
             form.noise_reduction.set_active_id(Some("large"));
             assert!(form.ttl_ms.is_sensitive());
@@ -458,6 +523,9 @@ mod tests {
                 (changed.min_duration_ms, changed.max_duration_ms),
                 (1700, 9100)
             );
+            assert_eq!(changed.input.source, "both");
+            assert_eq!(changed.input.system, "speaker.monitor");
+            assert!(changed.diarize());
             assert_eq!(changed.mic, "virtual.monitor");
             assert_eq!(changed.noise_reduction, "large");
             assert_eq!(changed.placement, Placement::TopCenter);

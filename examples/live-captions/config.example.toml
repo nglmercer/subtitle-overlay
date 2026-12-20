@@ -25,3 +25,17 @@ font_size = 32.0
 outline_width = 2
 foreground = "#ffffff"
 translation_color = "#91e7ff"
+
+[input]
+source = "mic" # mic, system, both
+system = "default" # output monitor or app:SERIAL
+mic_label = "You"
+system_label = "Remote"
+
+[diarization]
+enabled = false
+similarity_threshold = 0.6
+max_speakers = 8
+
+[speakers.enrolled]
+# Added by live-captions enroll --name NAME
