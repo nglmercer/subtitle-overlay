@@ -16,7 +16,7 @@ Use `bin=target/release/live-captions` in a checkout or `bin=./bin/live-captions
 
 ## Verify a translation without recording
 
-Install [ONNX Runtime](../../docs/MODELS.md#runtime-and-storage) first. The initial Tiny setup downloads about 1.36 GB from an empty cache.
+`prepare` installs [ONNX Runtime](../../docs/MODELS.md#runtime-and-storage) automatically on Linux x86-64 with glibc. The initial Tiny setup downloads about 1.36 GB from an empty cache.
 
 ```sh
 bin=target/release/live-captions

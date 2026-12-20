@@ -15,6 +15,42 @@ fn output(bin: &str, args: &[&str]) -> Result<String> {
     ensure!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     Ok(String::from_utf8(r.stdout)?)
 }
+fn bundle_runtime(files: &mut BTreeMap<String, PathBuf>, temp: &std::path::Path) -> Result<()> {
+    let configured = std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from);
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
+    let Some(source) = configured.or_else(|| {
+        data.map(|dir| dir.join("subtitle-overlay/libonnxruntime.so"))
+            .filter(|p| p.is_file())
+    }) else {
+        return Ok(());
+    };
+    let row = include_str!("../../../examples/live-captions/models.tsv")
+        .lines()
+        .find(|line| line.starts_with("libonnxruntime.so\t"))
+        .context("missing runtime manifest entry")?;
+    let mut fields = row.split('\t').skip(1);
+    let size: u64 = fields.next().context("runtime size")?.parse()?;
+    let hash = fields.next().context("runtime digest")?;
+    let snapshot = temp.join("libonnxruntime.so");
+    fs::copy(&source, &snapshot).with_context(|| format!("Cannot copy {}", source.display()))?;
+    ensure!(
+        snapshot.metadata()?.len() == size
+            && format!("{:x}", Sha256::digest(fs::read(&snapshot)?)) == hash,
+        "{} differs from the pinned runtime. Run live-captions prepare or check ORT_DYLIB_PATH.",
+        source.display()
+    );
+    files.insert("lib/libonnxruntime.so".into(), snapshot);
+    for (name, source) in [
+        ("LICENSE", "tools/package/onnxruntime.LICENSE"),
+        ("ThirdPartyNotices.txt", "tools/package/onnxruntime.NOTICES"),
+    ] {
+        files.insert(format!("licenses/onnxruntime/{name}"), source.into());
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let host = output("rustc", &["-vV"])?
         .lines()
@@ -122,6 +158,9 @@ fn main() -> Result<()> {
         "lib/libsubtitle_overlay_ffi.so".into(),
         release.join("libsubtitle_overlay_ffi.so"),
     );
+    if host == "x86_64-unknown-linux-gnu" {
+        bundle_runtime(&mut files, temp.path())?;
+    }
     let sdk = format!("subtitle-overlay-{host}.tar.gz");
     let ext = "subtitle-overlay@nglmercer.shell-extension.zip";
     let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(

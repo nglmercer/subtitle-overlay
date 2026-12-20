@@ -10,6 +10,8 @@ The Linux archive includes the C header, client, native executables and shared l
 
 The client includes the default RNNoise weights from [nnnoiseless](https://github.com/nglmercer/nnnoiseless/blob/34818a7e25b6e8dc53ba9fcc5c710ec3918af32e/COPYING) (BSD-3-Clause).
 
+The x86-64 SDK packager checks `ORT_DYLIB_PATH` or the application data directory for the manifest-pinned [Microsoft ONNX Runtime 1.32.0](https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz). When bundled, its MIT license and third-party notices are under `licenses/onnxruntime/`.
+
 ## Installed separately
 
 | Component | Source and notice |
@@ -21,9 +23,8 @@ The client includes the default RNNoise weights from [nnnoiseless](https://githu
 | Silero VAD | [Upstream](https://github.com/snakers4/silero-vad), MIT |
 | Tiny and Small v3 | [Model references](docs/MODELS.md), Apache-2.0 as reported by the model cards |
 | Base v3 | [Model references](docs/MODELS.md), CC BY 4.0 as reported by the model cards |
-| ONNX Runtime | [Microsoft](https://github.com/microsoft/onnxruntime), separately installed |
 | GTK4 and libpulse | System libraries, separately installed |
 
 ## Generated files
 
-The client creates local ONNX graphs from the translation weights. The SDK excludes separately downloaded model weights, generated ONNX graphs, GTK4, libpulse and ONNX Runtime. Preserve upstream attribution and review the applicable terms before redistributing those components.
+The client creates local ONNX graphs from the translation weights. The SDK excludes separately downloaded model weights, generated ONNX graphs, GTK4 and libpulse. Preserve upstream attribution and review the applicable terms before redistributing those components.

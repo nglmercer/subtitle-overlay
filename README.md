@@ -27,7 +27,7 @@ X11 needs a compositor and input shapes. Wayland needs Layer Shell or the GNOME 
 The GTK4 desktop app has English and Spanish controls. **Auto**, **EN** and **ES** change the interface. Speech detection stays automatic.
 
 1. Open **Guide → Choose input**. Select **Microphone**, **System audio**, or **Microphone + System audio**, then choose the caption mode and translation size. Start with Tiny for low latency.
-2. Press **F1**, then **Prepare & save**. A new Tiny installation downloads about 1.36 GB. Preparation checks ONNX Runtime and verifies model files. The microphone stays off.
+2. Press **F1**, then **Prepare & save**. This installs ONNX Runtime and verifies the models. Tiny needs about 1.36 GB of models. For CLI setup run `./bin/live-captions prepare` from the SDK. The microphone stays off.
 3. Choose the monitor and position in **Display**, then the font and colors in **Text style**. **Alt+P** tests the overlay without recording. Save with **Ctrl+S**.
 4. Click **Start capture**. Pause between sentences. **Stop capture** releases the inputs. With a compatible tray, closing the window can leave capture running. **Ctrl+Q** quits.
 
@@ -86,7 +86,7 @@ cargo run --locked -p overlay-package
 (cd target/dist && sha256sum --check SHA256SUMS)
 ```
 
-The archive includes the desktop app, three examples, C shared library, header, [C client](examples/client.c), docs and notices. The GNOME extension is a separate ZIP. The runtime and model files are installed separately.
+The archive includes the desktop app, three examples, C shared library, header, [C client](examples/client.c), docs and notices. The GNOME extension is a separate ZIP. The packager includes the pinned ONNX Runtime when available. `live-captions prepare` installs the runtime and downloads missing models.
 
 ## Project documentation
 

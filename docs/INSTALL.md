@@ -31,15 +31,14 @@ The text should disappear after three seconds. This test needs a graphical sessi
 
 ## Run Live Captions
 
-Install GTK4 and libpulse using your distribution's package manager. Use a PulseAudio server or PipeWire with PulseAudio compatibility for microphone input. The app needs a compatible [ONNX Runtime shared library](MODELS.md) for inference even when Vulkan handles speech. The tested runtime was 1.32.0. Model files and the runtime are separate downloads.
+Install GTK4 and libpulse using your distribution's package manager. Use a PulseAudio server or PipeWire with PulseAudio compatibility for microphone input. On Linux x86-64 with glibc, a single setup command provisions [ONNX Runtime 1.32.0](MODELS.md#runtime-and-storage) and the selected models.
 
 ```sh
-./bin/live-captions preview
-./bin/live-captions install
+./bin/live-captions prepare
 ./bin/live-captions gui
 ```
 
-`preview` draws a sample without opening the microphone. `install` writes a per-user application menu entry and icon. It points to the current binary and leaves it in place. Repeat `install` after moving or replacing the directory.
+Optional commands include `preview` and `install`. `preview` draws a sample without opening the microphone. `install` writes a per-user application menu entry and icon. It points to the current binary and leaves it in place. Repeat `install` after moving or replacing the directory.
 
 In the [setup guide](../README.md#desktop-application), **Prepare & save** downloads missing files and checks their digests. The default Tiny setup needs about 1.36 GB of model downloads. Choose **Original only** to skip translation models. Once prepared, capture works offline.
 
@@ -48,11 +47,11 @@ In the [setup guide](../README.md#desktop-application), **Prepare & save** downl
 Use a Rust toolchain with Cargo, a C compiler and linker, and pkg-config. The library declares Rust 1.88. The Live Captions package requires Rust 1.92 or newer. Install GTK4 and libpulse development files for the desktop build. The CLI-only build needs libpulse development files. The standalone renderer has neither dependency.
 
 ```sh
-git clone --branch v0.2.0 --depth 1 https://github.com/nglmercer/subtitle-overlay.git
+git clone --depth 1 https://github.com/nglmercer/subtitle-overlay.git
 cd subtitle-overlay
 cargo run --release --locked -p subtitle-overlay --example timed
 cargo build --release --locked -p live-captions
-target/release/live-captions install
+target/release/live-captions prepare
 target/release/live-captions gui
 ```
 
@@ -64,7 +63,7 @@ For command-line use without GTK, see the [CLI build](../examples/live-captions/
 | --- | --- |
 | `GLIBC_2.43 not found` | Build from source on your distribution |
 | A library is missing at startup | Run `ldd ./bin/live-captions` to identify missing system libraries |
-| ONNX Runtime cannot open | Check [runtime discovery](MODELS.md#runtime-and-storage). The app loads this library dynamically, so it need not appear in `ldd` |
+| ONNX Runtime cannot open | Run `live-captions prepare` and check [runtime discovery](MODELS.md#runtime-and-storage). The app loads this library dynamically, so it need not appear in `ldd` |
 | The menu launcher fails but the terminal works | Run `install` again from the final directory. A shell export may be absent in the desktop session |
 | No microphone appears | Confirm that the sound server lists an input with `pactl list short sources` |
 | Preview works but live text is missing | Check both engine meters, try **Original only**, then [verify the models](MODELS.md) |

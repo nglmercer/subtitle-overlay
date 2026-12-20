@@ -19,17 +19,19 @@ Start with Tiny. To change presets, prepare the desired pair while the microphon
 
 The desktop and CLI try Vulkan for speech first. Voice activity detection, neural translation and the CPU recognition fallback run through `ort` on CPU. Build prerequisites and the UI are described in [the project README](../README.md). The native ONNX Runtime library is loaded dynamically. The tested x86-64 host used version 1.32.0 with the bindings' API 28 feature. See [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases) for platform builds.
 
-The loader checks `ORT_DYLIB_PATH` first, then the application data directory and finally the system library name `libonnxruntime.so`. The menu launcher inherits the desktop environment. To make the runtime available from the launcher, replace the sample path below with the actual library file. From the unpacked archive use `./bin/live-captions` in place of `target/release/live-captions`.
+On Linux x86-64 with glibc, **Prepare & save** and the CLI `prepare` command install the pinned runtime before the selected models. From a checkout run
 
 ```sh
-install -Dm755 /path/to/libonnxruntime.so "${XDG_DATA_HOME:-$HOME/.local/share}/subtitle-overlay/libonnxruntime.so"
 target/release/live-captions prepare --model tiny --mode bilingual
-target/release/live-captions verify --model tiny --mode bilingual
 ```
+
+In an unpacked SDK use `./bin/live-captions`. Preparation reuses a valid installed library, then tries the SDK's `lib/libonnxruntime.so`. Otherwise it downloads the [official 1.32.0 Linux x64 archive](https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz) (13.43 MB). Only the regular file `lib/libonnxruntime.so.1.32.0` is extracted. The client checks its 34,824,680 bytes and SHA-256 against the manifest before atomically replacing `$XDG_DATA_HOME/subtitle-overlay/libonnxruntime.so` (normally `~/.local/share/subtitle-overlay/libonnxruntime.so`). Run `verify` with the same options for an offline integrity check. Run `prepare` again to repair damaged files.
+
+Set `ORT_DYLIB_PATH` to override loading with a compatible custom build. Preparation and verification always manage the pinned copy independently. With the variable unset, the loader tries the verified app data copy, the verified SDK copy relative to the running executable, then the system name `libonnxruntime.so`.
 
 The CLI flag `--models PATH` overrides the profile's `models` field. That field takes priority over `SUBTITLE_MODELS`. The installed default is `$XDG_DATA_HOME/subtitle-overlay/models`, usually `~/.local/share/subtitle-overlay/models`. A development build can reuse an existing workspace `models/` when the XDG cache is absent.
 
-The [manifest](../examples/live-captions/models.tsv) records the exact relative path, length in bytes, SHA-256 and pinned URL for each of 41 files. The executable embeds the manifest. Preparation writes verified temporary downloads atomically. Loading each engine verifies its own files.
+The [manifest](../examples/live-captions/models.tsv) records the exact relative path, length in bytes, SHA-256 and pinned URL for each of 42 files. The executable embeds the manifest. Preparation writes verified temporary downloads atomically. Loading each engine verifies its own files.
 
 The desktop can retain an initialized engine for 20 seconds after capture stops. Reuse checks its model directory, preset and file metadata including device, inode, size and change time. An incompatible or incomplete model set is discarded. A stopped or failed GPU worker is probed again at the next start. New loads still verify the pinned digests. The original-only mode needs no translation files.
 

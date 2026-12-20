@@ -21,7 +21,7 @@ cd "$HOME/.local/opt/subtitle-overlay-0.2.0"
 
 Si ves el texto durante tres segundos, el renderizador funciona. En X11 debes activar la composición. Wayland necesita Layer Shell o la [extensión de GNOME Shell 51](../integrations/gnome-shell/README.md).
 
-La aplicación gráfica necesita GTK4, libpulse y [ONNX Runtime](MODELS.md#runtime-and-storage). Para capturar audio usa PulseAudio o la compatibilidad con PulseAudio de PipeWire. Desde la carpeta que acabas de abrir, crea el acceso del menú e inicia la aplicación.
+La aplicación gráfica necesita GTK4 y libpulse. **Preparar y guardar** instala [ONNX Runtime](MODELS.md#runtime-and-storage) automáticamente en Linux x86-64 con glibc. Para capturar audio usa PulseAudio o la compatibilidad con PulseAudio de PipeWire. Desde la carpeta que acabas de abrir, crea el acceso del menú e inicia la aplicación.
 
 ```sh
 ./bin/live-captions install
@@ -35,7 +35,7 @@ El acceso apunta a la ubicación actual del ejecutable. Si lo mueves, vuelve a e
 ![Configuración inicial con el micrófono apagado y la descarga estimada para Tiny](setup.png)
 
 1. Elige **ES** en la barra lateral. Pulsa **Elegir entrada** para seleccionar el micrófono, el modo y el traductor. Empieza con **Tiny**. Para cambiar la carpeta, abre **Modelos → Examinar…**.
-2. Vuelve a **Guía** con **F1**. **Preparar y guardar** comprueba ONNX Runtime, verifica los archivos y descarga los que falten o estén dañados. Con Tiny, una instalación nueva descarga unos 1,36 GB. Solo guarda el perfil si termina bien. El micrófono sigue apagado.
+2. Vuelve a **Guía** con **F1**. **Preparar y guardar** instala ONNX Runtime, verifica los archivos y descarga los que falten o estén dañados. Con Tiny, una instalación nueva descarga unos 1,36 GB. Solo guarda el perfil si termina bien. El micrófono sigue apagado.
 3. En **Pantalla**, elige monitor, posición y duración. En **Estilo de texto**, ajusta tipografía, colores, contorno y líneas. Pulsa **Alt+P** para probar el resultado encima de tus aplicaciones.
 4. Pulsa **Ctrl+S** y después **Iniciar micrófono**. Deja una pausa entre frases. Los indicadores de voz y traducción muestran por separado el motor, el progreso o el tiempo empleado.
 5. **Detener micrófono** libera la fuente de audio. Con una bandeja compatible, cerrar la ventana la oculta y la captura puede seguir activa. **Ctrl+Q** cierra la aplicación por completo.

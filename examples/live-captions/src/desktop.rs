@@ -375,20 +375,19 @@ impl State {
         ));
         thread::spawn(move || {
             let mut last = None;
-            let result = crate::translate::runtime().and_then(|_| {
-                models::prepare(&cfg, true, |speech, fraction, name| {
-                    let percent = (fraction * 100.) as u32;
-                    if last == Some((speech, percent)) && fraction < 1. {
-                        return;
-                    }
-                    last = Some((speech, percent));
-                    let _ = tx.send(Event::Progress(
-                        speech,
-                        format!("{percent}% · {name}"),
-                        Some(fraction),
-                    ));
-                })
-            });
+            let result = models::prepare(&cfg, true, |speech, fraction, name| {
+                let percent = (fraction * 100.) as u32;
+                if last == Some((speech, percent)) && fraction < 1. {
+                    return;
+                }
+                last = Some((speech, percent));
+                let _ = tx.send(Event::Progress(
+                    speech,
+                    format!("{percent}% · {name}"),
+                    Some(fraction),
+                ));
+            })
+            .and_then(|_| crate::translate::runtime().map(|_| ()));
             let _ = tx.send(Event::End(result));
         });
         Ok(())

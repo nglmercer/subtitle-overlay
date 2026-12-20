@@ -1377,6 +1377,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "fasttext-pure-rs",
+ "flate2",
  "gtk4",
  "hound",
  "ksni",
@@ -1393,6 +1394,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "subtitle-overlay",
+ "tar",
  "tempfile",
  "toml",
  "ureq",

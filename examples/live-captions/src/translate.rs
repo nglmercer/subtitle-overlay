@@ -24,26 +24,26 @@ pub fn runtime() -> Result<Environment> {
     if let Some(env) = shared.as_ref() {
         return Ok(env.clone());
     }
-    let local = crate::config::data().join("libonnxruntime.so");
-    let path = std::env::var_os("ORT_DYLIB_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            if local.is_file() {
-                local
-            } else {
-                "libonnxruntime.so".into()
-            }
-        });
-    let env = ort::init_from(&path)
-        .with_context(|| {
-            format!(
-                "{} {}. {}",
-                tr("Could not open", "No se pudo abrir"),
-                path.display(),
-                tr("Set ORT_DYLIB_PATH.", "Configura ORT_DYLIB_PATH.")
-            )
+    let builder = if let Some(path) = std::env::var_os("ORT_DYLIB_PATH") {
+        ort::init_from(path).map_err(|_| {
+            anyhow::anyhow!(tr(
+                "Cannot load ONNX Runtime. Check ORT_DYLIB_PATH.",
+                "No se pudo cargar ONNX Runtime. Revisa ORT_DYLIB_PATH."
+            ))
         })?
-        .build()?;
+    } else {
+        let local = crate::config::data().join(crate::models::RUNTIME);
+        std::iter::once(local)
+            .chain(crate::models::bundled_runtime())
+            .filter(|path| crate::models::valid_runtime(path))
+            .find_map(|path| ort::init_from(path).ok())
+            .or_else(|| ort::init_from(crate::models::RUNTIME).ok())
+            .context(tr(
+                "ONNX Runtime not found. Run: live-captions prepare",
+                "No se encontró ONNX Runtime. Ejecuta: live-captions prepare",
+            ))?
+    };
+    let env = builder.build()?;
     *shared = Some(env.clone());
     Ok(env)
 }

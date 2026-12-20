@@ -53,7 +53,11 @@ pub fn prepare(
         let total = files.iter().map(|r| r.1).sum::<u64>();
         let mut done = 0;
         for (rel, size, hash, url) in files {
-            let path = cfg.models.join(rel);
+            let path = if rel == RUNTIME {
+                crate::config::data().join(rel)
+            } else {
+                cfg.models.join(rel)
+            };
             let report = |bytes| (done + bytes) as f64 / total as f64;
             progress(speech, report(0), rel);
             if !verified(&path, size, hash)? {
@@ -66,41 +70,17 @@ pub fn prepare(
                     ),
                     path.display()
                 );
-                let folder = path
-                    .parent()
-                    .context(tr("Missing model directory", "Falta la carpeta de modelos"))?;
-                fs::create_dir_all(folder)?;
-                let mut temp = tempfile::NamedTempFile::new_in(folder)?;
-                let mut reader = ureq::get(url)
-                    .call()
-                    .with_context(|| {
-                        format!("{} {rel}", tr("Could not download", "No se pudo descargar"))
-                    })?
-                    .into_body()
-                    .into_reader();
-                let mut buf = vec![0; 256 * 1024];
-                let mut count = 0;
-                let mut digest = Sha256::new();
-                loop {
-                    let n = reader.read(&mut buf)?;
-                    if n == 0 {
-                        break;
-                    }
-                    count += n as u64;
-                    ensure!(
-                        count <= size,
-                        tr("File too large", "Archivo demasiado grande")
-                    );
-                    digest.update(&buf[..n]);
-                    temp.write_all(&buf[..n])?;
-                    progress(speech, report(count), rel);
+                let mut install = |reader: &mut dyn Read| {
+                    install_verified(&path, reader, size, hash, |count| {
+                        progress(speech, report(count), rel)
+                    })
+                };
+                if rel == RUNTIME {
+                    provision_runtime(url, install)?;
+                } else {
+                    let mut reader = download_file(url, rel)?;
+                    install(&mut reader)?;
                 }
-                ensure!(
-                    size == count && format!("{:x}", digest.finalize()) == hash,
-                    "{} · {rel}",
-                    tr("Checksum mismatch", "La suma de verificación no coincide")
-                );
-                temp.persist(path)?;
             }
             done += size;
         }
@@ -111,6 +91,101 @@ pub fn prepare(
         }
         progress(speech, 1., tr("Verified", "Verificado"));
     }
+    Ok(())
+}
+
+pub const RUNTIME: &str = "libonnxruntime.so";
+const MEMBER: &str = "onnxruntime-linux-x64-1.32.0/lib/libonnxruntime.so.1.32.0";
+
+fn runtime_artifact() -> Artifact {
+    artifacts(RUNTIME)
+        .next()
+        .expect("embedded runtime manifest entry")
+}
+
+pub fn bundled_runtime() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.parent()?.join("lib").join(RUNTIME))
+}
+
+pub fn valid_runtime(path: &Path) -> bool {
+    let (_, size, hash, _) = runtime_artifact();
+    verified(path, size, hash).unwrap_or(false)
+}
+
+fn download_file(url: &str, rel: &str) -> Result<impl Read> {
+    Ok(ureq::get(url)
+        .call()
+        .with_context(|| format!("{} {rel}", tr("Could not download", "No se pudo descargar")))?
+        .into_body()
+        .into_reader())
+}
+
+fn provision_runtime(url: &str, install: impl FnOnce(&mut dyn Read) -> Result<()>) -> Result<()> {
+    if let Some(path) = bundled_runtime().filter(|p| valid_runtime(p)) {
+        return install(&mut fs::File::open(path)?);
+    }
+    ensure!(
+        cfg!(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )),
+        "Automatic ONNX Runtime installation requires Linux x86-64 glibc"
+    );
+    let archive = download_file(url, RUNTIME)?;
+    extract_runtime(archive, install)
+}
+
+fn extract_runtime(
+    archive: impl Read,
+    install: impl FnOnce(&mut dyn Read) -> Result<()>,
+) -> Result<()> {
+    let decoded = flate2::read::GzDecoder::new(archive);
+    let mut tar = tar::Archive::new(decoded.take(128 * 1024 * 1024));
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        if entry.header().entry_type().is_file() && entry.path()?.as_ref() == Path::new(MEMBER) {
+            return install(&mut entry);
+        }
+    }
+    anyhow::bail!("Missing {MEMBER} in ONNX Runtime archive")
+}
+
+fn install_verified(
+    path: &Path,
+    reader: &mut dyn Read,
+    size: u64,
+    hash: &str,
+    mut progress: impl FnMut(u64),
+) -> Result<()> {
+    let folder = path.parent().context("Missing artifact directory")?;
+    fs::create_dir_all(folder)?;
+    let mut temp = tempfile::NamedTempFile::new_in(folder)?;
+    let mut buf = vec![0; 256 * 1024];
+    let mut count = 0;
+    let mut digest = Sha256::new();
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        count += n as u64;
+        ensure!(
+            count <= size,
+            tr("File too large", "Archivo demasiado grande")
+        );
+        digest.update(&buf[..n]);
+        temp.write_all(&buf[..n])?;
+        progress(count);
+    }
+    ensure!(
+        size == count && format!("{:x}", digest.finalize()) == hash,
+        "{} · {}",
+        tr("Checksum mismatch", "La suma de verificación no coincide"),
+        path.display()
+    );
+    temp.persist(path)?;
     Ok(())
 }
 pub fn verified(path: &Path, size: u64, expected: &str) -> Result<bool> {
@@ -140,7 +215,8 @@ pub fn denoiser(cfg: &Config) -> Option<&'static str> {
 }
 fn selected(cfg: &Config, speech: bool) -> Vec<Artifact> {
     if speech {
-        let mut files: Vec<_> = artifacts("onnx/fluid/").collect();
+        let mut files = vec![runtime_artifact()];
+        files.extend(artifacts("onnx/fluid/"));
         if cfg.diarize() {
             files.extend(artifacts(crate::speaker::MODEL));
         }
@@ -165,15 +241,18 @@ pub fn inventory(cfg: &Config) -> [(usize, usize, u64); 2] {
         let mut present = 0;
         let mut missing_bytes = 0;
         for &(name, size, _, _) in &files {
-            if cfg
-                .models
-                .join(name)
+            let path = if name == RUNTIME {
+                crate::config::data().join(name)
+            } else {
+                cfg.models.join(name)
+            };
+            if path
                 .metadata()
                 .is_ok_and(|m| m.is_file() && m.len() == size)
             {
                 present += 1;
             } else {
-                missing_bytes += size;
+                missing_bytes += if name == RUNTIME { 13_425_244 } else { size };
             }
         }
         (present, files.len(), missing_bytes)
@@ -197,6 +276,9 @@ fn artifacts(prefix: &str) -> impl Iterator<Item = Artifact> + '_ {
 #[cfg(feature = "desktop")]
 pub fn available(cfg: &Config) -> Result<()> {
     for (name, size, _, _) in selected(cfg, true) {
+        if name == RUNTIME {
+            continue;
+        }
         ensure!(
             cfg.models
                 .join(name)
@@ -236,7 +318,10 @@ mod tests {
         let mut cfg = Config::parse("")?;
         assert_eq!(cfg.noise_reduction, "rnnoise");
         let base = selected(&cfg, true);
-        assert!(base.iter().all(|file| file.0.starts_with("onnx/fluid/")));
+        assert_eq!(base[0].0, RUNTIME);
+        assert!(base[1..]
+            .iter()
+            .all(|file| file.0.starts_with("onnx/fluid/")));
         cfg.noise_reduction = "off".into();
         assert_eq!(selected(&cfg, true), base);
         cfg.noise_reduction = "large".into();
@@ -261,7 +346,7 @@ mod tests {
             ..Config::default()
         };
         let [speech, translation] = inventory(&cfg);
-        assert_eq!(speech.0, 0);
+        assert!(speech.0 <= 1);
         assert!(speech.1 > 0 && speech.2 > 0);
         assert_eq!(translation.0, 0);
         assert!(translation.1 > 0 && translation.2 > 0);
@@ -277,6 +362,33 @@ mod tests {
         );
         cfg.mode = "original".into();
         assert_eq!(inventory(&cfg), [speech, (0, 0, 0)]);
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_archive_verifies_member_before_replacement() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let destination = dir.path().join(RUNTIME);
+        fs::write(&destination, b"prior")?;
+        let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut archive = tar::Builder::new(encoder);
+        for (path, bytes) in [("ignore", b"other"), (MEMBER, b"valid")] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_cksum();
+            archive.append_data(&mut header, path, &bytes[..])?;
+        }
+        let bytes = archive.into_inner()?.finish()?;
+        let install = |digest: &str| {
+            extract_runtime(&bytes[..], |reader| {
+                install_verified(&destination, reader, 5, digest, |_| {})
+            })
+        };
+        assert!(install("wrong").is_err());
+        assert_eq!(fs::read(&destination)?, b"prior");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        install(&format!("{:x}", Sha256::digest(b"valid")))?;
+        assert_eq!(fs::read(&destination)?, b"valid");
         Ok(())
     }
 
