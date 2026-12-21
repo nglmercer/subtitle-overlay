@@ -40,3 +40,7 @@ onnx/denoise/large.onnx	2089274	1eefebfee4f1f2ce1c8227649d2f4b2873e61323b7c03128
 onnx/denoise/nano.onnx	145200	e1cbd1ee493dd5ee3a2168925b197769d8a287cc5bfd403a1961bf92769af81e	https://raw.githubusercontent.com/nglmercer/nnnoiseless/34818a7e25b6e8dc53ba9fcc5c710ec3918af32e/web/public/models/nano.onnx
 onnx/speaker.onnx	26485264	c4947caf150b8502fdd75bbe4089b971ab1ec42e90ee3ba547faca2cde44d9ee	https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx
 libonnxruntime.so	34824680	4213d6d8c42ac4754865849cb139d31fc39127db6a326babf90bbc81a6eb52fc	https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz
+llama/b7400-cpu.tar.gz	17780883	1d9db19b6002dd1a86c71730f147b98e7810ab4ecfe874a6ada408dcf6e88801	https://github.com/ggml-org/llama.cpp/releases/download/b7400/llama-b7400-bin-ubuntu-x64.tar.gz
+llama/b7400-vulkan.tar.gz	33252758	40e0af9456bbb68508935da745771c30161ce9c071a04b23e22162b39d652cf2	https://github.com/ggml-org/llama.cpp/releases/download/b7400/llama-b7400-bin-ubuntu-vulkan-x64.tar.gz
+# TODO before release: pending publication. Replace estimated size and PENDING with exact bytes and SHA-256, pin the revision.
+hymt/HY-Q2_K-imat.gguf	777000000	PENDING	https://huggingface.co/nglmercer/HY-MT1.5-1.8B-Q2_K-imat-GGUF/resolve/main/HY-Q2_K-imat.gguf

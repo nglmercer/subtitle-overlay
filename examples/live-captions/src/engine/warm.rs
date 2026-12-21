@@ -43,7 +43,8 @@ impl Engines {
             self.cpu = None;
         }
         let pair = &mut self.translation;
-        if cfg.mode == "original"
+        if cfg.translation.hymt()
+            || cfg.mode == "original"
             || pair.loaded.as_ref() != Some(&cfg.model)
             || pair.models.len() != 2
             || pair.revision.is_none()

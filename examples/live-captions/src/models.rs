@@ -60,7 +60,9 @@ pub fn prepare(
             };
             let report = |bytes| (done + bytes) as f64 / total as f64;
             progress(speech, report(0), rel);
-            if !verified(&path, size, hash)? {
+            if rel == GGUF && hash == "PENDING" {
+                check_local_gguf(&path)?;
+            } else if !verified(&path, size, hash)? {
                 ensure!(
                     download,
                     "{} · {}",
@@ -84,7 +86,7 @@ pub fn prepare(
             }
             done += size;
         }
-        if !speech {
+        if !speech && !cfg.translation.hymt() {
             for route in ["es-en", "en-es"] {
                 graph::export(&cfg.models.join("hf").join(format!("{}-{route}", cfg.model)))?;
             }
@@ -92,6 +94,48 @@ pub fn prepare(
         progress(speech, 1., tr("Verified", "Verificado"));
     }
     Ok(())
+}
+
+pub const CPU: &str = "llama/b7400-cpu.tar.gz";
+pub const VULKAN: &str = "llama/b7400-vulkan.tar.gz";
+pub const GGUF: &str = "hymt/HY-Q2_K-imat.gguf";
+
+// Draft only. Never trust an unpinned download. Remove this local override
+// when the publisher provides the final size and digest in models.tsv.
+fn check_local_gguf(path: &Path) -> Result<()> {
+    let hash = std::env::var("HYMT_GGUF_SHA256").context(tr(
+        "HY-MT publication pending. Set HYMT_GGUF_SHA256 for a local model (docs/MODELS.md).",
+        "HY-MT pendiente de publicación. Define HYMT_GGUF_SHA256 para un modelo local (docs/MODELS.md)."
+    ))?;
+    let size = path
+        .metadata()
+        .with_context(|| path.display().to_string())?
+        .len();
+    ensure!(
+        size > 0 && verified(path, size, &hash)?,
+        tr("Invalid local GGUF", "GGUF local no válido")
+    );
+    Ok(())
+}
+
+// Verify the exact bytes we unpack. Keep executables and their shared libraries
+// together in a private, per-process directory for the lifetime of the child.
+pub fn llama_binary(root: &Path, gpu: bool) -> Result<tempfile::TempDir> {
+    let (name, size, digest, _) = artifacts(if gpu { VULKAN } else { CPU }).next().unwrap();
+    let mut bytes = Vec::new();
+    fs::File::open(root.join(name))?
+        .take(size + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == size && format!("{:x}", Sha256::digest(&bytes)) == digest,
+        tr(
+            "Invalid llama.cpp archive",
+            "Archivo de llama.cpp no válido"
+        )
+    );
+    let dir = tempfile::tempdir_in(root)?;
+    tar::Archive::new(flate2::read::GzDecoder::new(&bytes[..])).unpack(dir.path())?;
+    Ok(dir)
 }
 
 pub const RUNTIME: &str = "libonnxruntime.so";
@@ -226,6 +270,20 @@ fn selected(cfg: &Config, speech: bool) -> Vec<Artifact> {
         files
     } else if cfg.mode == "original" {
         Vec::new()
+    } else if cfg.translation.hymt() {
+        use crate::config::Gpu;
+        let mut files = Vec::new();
+        if cfg.translation.gpu != Gpu::Enabled(true) {
+            files.extend(artifacts(CPU));
+        }
+        if cfg.translation.gpu != Gpu::Enabled(false) {
+            files.extend(artifacts(VULKAN));
+        }
+        if cfg.translation.bilingual() {
+            files.extend(artifacts("lid/"));
+        }
+        files.extend(artifacts(GGUF));
+        files
     } else {
         artifacts(&format!("hf/{}-", cfg.model))
             .chain(artifacts("lid/"))
@@ -240,16 +298,16 @@ pub fn inventory(cfg: &Config) -> [(usize, usize, u64); 2] {
         let files = selected(cfg, speech);
         let mut present = 0;
         let mut missing_bytes = 0;
-        for &(name, size, _, _) in &files {
+        for &(name, size, hash, _) in &files {
             let path = if name == RUNTIME {
                 crate::config::data().join(name)
             } else {
                 cfg.models.join(name)
             };
-            if path
-                .metadata()
-                .is_ok_and(|m| m.is_file() && m.len() == size)
-            {
+            if path.metadata().is_ok_and(|m| {
+                m.is_file()
+                    && (m.len() == size || (name == GGUF && hash == "PENDING" && m.len() > 0))
+            }) {
                 present += 1;
             } else {
                 missing_bytes += if name == RUNTIME { 13_425_244 } else { size };
@@ -296,6 +354,9 @@ pub fn available(cfg: &Config) -> Result<()> {
 pub fn check(root: &Path, prefix: &str) -> Result<()> {
     let mut count = 0;
     for (name, size, digest, _) in artifacts(prefix) {
+        if name == GGUF && digest == "PENDING" {
+            return check_local_gguf(&root.join(name));
+        }
         ensure!(
             verified(&root.join(name), size, digest)?,
             "{name} · {}",
@@ -312,6 +373,42 @@ pub fn check(root: &Path, prefix: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires both prepared b7400 archives under SUBTITLE_MODELS"]
+    fn official_llama_binaries() -> Result<()> {
+        let root = Config::default().models;
+        for gpu in [false, true] {
+            let dir = llama_binary(&root, gpu)?;
+            let bin = dir.path().join("llama-b7400");
+            assert!(std::process::Command::new(bin.join("llama-server"))
+                .env("LD_LIBRARY_PATH", &bin)
+                .arg("--version")
+                .status()?
+                .success());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn translation_artifacts_follow_profile() -> Result<()> {
+        let mut cfg = Config::parse("[translation]\nengine='hymt'")?;
+        let files = |cfg: &Config| {
+            selected(cfg, false)
+                .into_iter()
+                .map(|row| row.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(files(&cfg), [CPU, VULKAN, "lid/lid.176.ftz", GGUF]);
+        cfg.translation.target_lang = "fr".into();
+        cfg.translation.gpu = crate::config::Gpu::Enabled(false);
+        assert_eq!(files(&cfg), [CPU, GGUF]);
+        cfg.translation.gpu = crate::config::Gpu::Enabled(true);
+        assert_eq!(files(&cfg), [VULKAN, GGUF]);
+        cfg.mode = "original".into();
+        assert!(files(&cfg).is_empty());
+        Ok(())
+    }
 
     #[test]
     fn denoiser_download_is_opt_in() -> Result<()> {

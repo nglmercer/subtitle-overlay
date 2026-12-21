@@ -16,6 +16,7 @@ pub(super) fn serve(
     active: impl Fn() -> bool,
     cached: &mut super::warm::Pair,
 ) {
+    let mut hymt = None;
     let pair = &mut cached.models;
     let mut loaded = cached.loaded.take();
     let mut initialized = !pair.is_empty();
@@ -30,9 +31,28 @@ pub(super) fn serve(
         if !initialized || loaded != target {
             initialized = true;
             pair.clear();
+            hymt = None;
             cached.revision = None;
             loaded = target;
-            if let Some(name) = &loaded {
+            if loaded.is_some() && cfg.translation.hymt() {
+                progress(
+                    tx,
+                    false,
+                    format!("{} HY-MT", tr("Loading", "Cargando")),
+                    None,
+                );
+                match crate::hymt::Translator::open(cfg, &active) {
+                    Ok(server) => hymt = Some(server),
+                    Err(e) => {
+                        let _ = tx.send(Event::Models {
+                            enabled: true,
+                            count: 0,
+                        });
+                        progress(tx, false, format!("HY-MT · {e:#}"), Some(0.));
+                        continue;
+                    }
+                }
+            } else if let Some(name) = &loaded {
                 progress(
                     tx,
                     false,
@@ -66,7 +86,15 @@ pub(super) fn serve(
             }
             let _ = tx.send(Event::Models {
                 enabled: loaded.is_some(),
-                count: pair.len(),
+                count: if hymt.is_some() {
+                    if cfg.translation.target_lang == "auto" {
+                        2
+                    } else {
+                        1
+                    }
+                } else {
+                    pair.len()
+                },
             });
         }
         let req = match mt.recv_timeout(Duration::from_millis(100)) {
@@ -85,38 +113,20 @@ pub(super) fn serve(
             let _ = tx.send(Event::Fallback(req.id));
             continue;
         }
-        if let Some((direction, model)) = pair.iter_mut().find(|(d, _)| *d == req.direction) {
-            progress(
-                tx,
-                false,
-                format!("{} {direction}", tr("Translating", "Traduciendo")),
-                None,
-            );
-            let start = Instant::now();
-            match model.translate(&req.text) {
-                Ok(t)
-                    if !t.trim().is_empty()
-                        && Instant::now() < req.deadline
-                        && live.model() == loaded =>
-                {
-                    let _ = tx.send(Event::Translated(req.id, t));
-                    progress(
-                        tx,
-                        false,
-                        format!("{direction} · {} ms", start.elapsed().as_millis()),
-                        Some(1.),
-                    );
-                }
-                _ => {
-                    let _ = tx.send(Event::Fallback(req.id));
-                    progress(
-                        tx,
-                        false,
-                        tr("Showing original", "Se conserva el original"),
-                        Some(0.),
-                    );
-                }
-            }
+        let direction = req.direction;
+        let marian = pair.iter_mut().find(|(d, _)| *d == direction);
+        progress(
+            tx,
+            false,
+            format!("{} {direction}", tr("Translating", "Traduciendo")),
+            None,
+        );
+        let start = Instant::now();
+        let result = if let Some(server) = &mut hymt {
+            server.set_direction(direction);
+            server.translate(&req.text)
+        } else if let Some((_, model)) = marian {
+            model.translate(&req.text)
         } else {
             let _ = tx.send(Event::Fallback(req.id));
             progress(
@@ -129,6 +139,35 @@ pub(super) fn serve(
                 ),
                 Some(0.),
             );
+            continue;
+        };
+        match result {
+            Ok(t)
+                if !t.trim().is_empty()
+                    && Instant::now() < req.deadline
+                    && live.model() == loaded =>
+            {
+                let _ = tx.send(Event::Translated(req.id, t));
+                progress(
+                    tx,
+                    false,
+                    format!("{direction} · {} ms", start.elapsed().as_millis()),
+                    Some(1.),
+                );
+            }
+            Err(e) if hymt.is_some() => {
+                let _ = tx.send(Event::Fallback(req.id));
+                progress(tx, false, format!("{e:#}"), Some(0.));
+            }
+            _ => {
+                let _ = tx.send(Event::Fallback(req.id));
+                progress(
+                    tx,
+                    false,
+                    tr("Showing original", "Se conserva el original"),
+                    Some(0.),
+                );
+            }
         }
     }
     cached.loaded = loaded;
