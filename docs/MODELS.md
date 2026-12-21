@@ -4,7 +4,7 @@
 
 ## Download sizes
 
-The download estimate comes from the [pinned manifest](../examples/live-captions/models.tsv). Each translation preset includes both language directions. Installed files are reused. Values are decimal GB and exclude generated graphs, the optional Vulkan installation and ONNX Runtime.
+The download estimate comes from the [pinned manifest](../examples/live-captions/models.tsv). Each Marian preset includes both language directions. Installed files are reused. Values are decimal GB and exclude generated graphs, the optional Vulkan installation and ONNX Runtime.
 
 | Selection | Download from an empty folder | What it adds |
 | --- | ---: | --- |
@@ -17,7 +17,7 @@ Start with Tiny. To change presets, prepare the desired pair while the microphon
 
 ## Runtime and storage
 
-The desktop and CLI try Vulkan for speech first. Voice activity detection, neural translation and the CPU recognition fallback run through `ort` on CPU. Build prerequisites and the UI are described in [the project README](../README.md). The native ONNX Runtime library is loaded dynamically. The tested x86-64 host used version 1.32.0 with the bindings' API 28 feature. See [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases) for platform builds.
+The desktop and CLI try Vulkan for speech first. Voice activity detection, Marian translation and the CPU recognition fallback run through `ort` on CPU. Build prerequisites and the UI are described in [the project README](../README.md). The native ONNX Runtime library is loaded dynamically. The tested x86-64 host used version 1.32.0 with the bindings' API 28 feature. See [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases) for platform builds.
 
 On Linux x86-64 with glibc, **Prepare & save** and the CLI `prepare` command install the pinned runtime before the selected models. From a checkout run
 
@@ -80,6 +80,44 @@ Set `FLUID_DIR` to the installation root or use the default `$XDG_DATA_HOME/flui
 Keep the CPU models prepared. The desktop migrates older profiles by ignoring `speech_device` and omitting it on save. For CPU diagnostics use `--speech-device cpu` on a CLI replay. The worker probes the device with a second of generated silence and requires Vulkan0. Audio segmentation still uses Silero ONNX. Only speech segments travel over a private socket. A missing installation, failed probe, timeout or worker failure selects CPU for the rest of the session. The initial response timeout is 20 s. The transcription read timeout is 8 s. A failed segment is retried locally on CPU. Allow extra time for the initial CPU load.
 
 ## Translation
+
+### Choosing an engine
+
+Marian remains the default CPU engine. The top-level `model` setting chooses its Tiny, Small or Base preset. Select the translation engine in **Voice & translation** or add this table to the end of the [TOML profile](../examples/live-captions/config.example.toml).
+
+```toml
+[translation]
+engine = "hymt"
+gpu = "auto"
+target_lang = "fr"
+```
+
+The following measurements compare Spanish → English on FLORES200. Throughput is in generated tokens per second.
+
+| Translation model | chrF++ | CPU tok/s | GPU tok/s |
+| --- | ---: | ---: | ---: |
+| Marian v67 INT8 | 47.64 | 117 | — |
+| HY-MT1.5-1.8B Q2_K imatrix (777 MB GGUF) | 54.36 | 25.8 (8 cores) | 127–145 (Vulkan/CUDA) |
+
+The default `target_lang = "auto"` keeps automatic ES ↔ EN routing. Fixed `"es"` and `"en"` retain the language checks and dictionary, leaving speech already in the target language unchanged. For other targets, HY-MT sends each final transcript directly to the translator. The ES/EN dictionary and fastText checks are skipped. The [33 target codes](../examples/live-captions/src/config.rs) follow the [HY-MT model card](https://huggingface.co/tencent/HY-MT1.5-1.8B). Speech recognition coverage is unchanged.
+
+### HY-MT draft setup
+
+**Publication pending.** The GGUF URL in `models.tsv` is a placeholder. Automatic GGUF download stays disabled until the publisher supplies the final byte count and SHA-256. Before release, pin the revision, replace the estimate and `PENDING`, remove the temporary local override and validate real translations on CPU and Vulkan.
+
+Until then, use Marian or place a trusted copy at `hymt/HY-Q2_K-imat.gguf` under the selected models directory. Export its independently verified lowercase SHA-256 as `HYMT_GGUF_SHA256` for preparation, verification and every launch, including the desktop. With the sample profile saved at the default location, run from the workspace root
+
+```sh
+target/debug/live-captions prepare --mode bilingual
+target/debug/live-captions verify --mode bilingual
+target/debug/live-captions translate es-fr "Buenos días"
+```
+
+Preparation downloads the selected [official llama.cpp b7400 Ubuntu x64 archives](https://github.com/ggml-org/llama.cpp/releases/tag/b7400) and checks their sizes and SHA-256 digests. `gpu = true` selects Vulkan with `-ngl 99`. `gpu = false` selects the CPU build with `-ngl 0`. The default `"auto"` prepares both and tries CPU if Vulkan fails to start. CUDA throughput above is a benchmark reference. The app ships no CUDA installer.
+
+The session unpacks verified binaries into a private temporary directory under the models folder, which must allow writes and execution. One child serves both directions on an ephemeral 127.0.0.1 port. Requests go to `/v1/chat/completions` with a prompt such as `Translate to French: Buenos días`. A dead child gets one restart and one retry. Failures or expired captions retain the original text. Stopping translation closes the child and removes the temporary files.
+
+### Marian presets
 
 The [ES–EN Translate project](https://github.com/nglmercer/es-en-translate) distributes Marian weights and tokenizers. At the pinned revisions each repository provided Transformers safetensors and a CTranslate2 INT8 export. None provided prebuilt ONNX graphs.
 
