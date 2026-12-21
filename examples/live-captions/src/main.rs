@@ -9,6 +9,7 @@ mod engine;
 #[cfg(feature = "desktop")]
 mod form;
 mod graph;
+mod hymt;
 mod i18n;
 mod language;
 mod models;
@@ -59,7 +60,7 @@ fn show_help() {
 
 {usage}
   live-captions [gui|prepare|verify|preview|install]
-  live-captions translate es-en|en-es {text}
+  live-captions translate es-en|en-es|SOURCE-TARGET {text}
   live-captions --file WAV | --mic {device}
   live-captions --source mic|system|both [--system MONITOR|app:SERIAL] [--diarize]
   live-captions enroll --name NAME [--file WAV | --source mic|system]
@@ -218,11 +219,27 @@ fn main() -> Result<()> {
             })
         }
         "translate" => {
-            let route = args
-                .get(1)
-                .context(tr("Choose es-en or en-es", "Elige es-en o en-es"))?;
+            let route = args.get(1).context(tr(
+                "Choose a translation direction",
+                "Elige una dirección de traducción",
+            ))?;
+            let text = args.get(2).context(tr(
+                "Enter text to translate",
+                "Escribe el texto que quieres traducir",
+            ))?;
+            if cfg.translation.hymt() {
+                let target = cfg.translation.route_target(route).context(tr(
+                    "Invalid direction for this profile",
+                    "Dirección no válida para este perfil",
+                ))?;
+                let mut mt = hymt::Translator::open(&cfg, &|| true)?;
+                mt.set_direction(target);
+                println!("{}", mt.translate(text)?);
+                return Ok(());
+            }
             anyhow::ensure!(
-                matches!(route.as_str(), "es-en" | "en-es"),
+                matches!(route.as_str(), "es-en" | "en-es")
+                    && cfg.translation.route_target(route).is_some(),
                 tr(
                     "Invalid translation direction",
                     "Dirección de traducción no válida"
@@ -234,13 +251,7 @@ fn main() -> Result<()> {
                 &cfg.model,
                 route,
             )?;
-            println!(
-                "{}",
-                mt.translate(args.get(2).context(tr(
-                    "Enter text to translate",
-                    "Escribe el texto que quieres traducir"
-                ))?)?
-            );
+            println!("{}", mt.translate(text)?);
             Ok(())
         }
         "preview" => {

@@ -50,3 +50,8 @@ max_speakers = 8
 # font_size = 36
 # foreground = "#ffffff"
 # translation_color = "#96ffdb"
+
+[translation]
+engine = "marian" # marian | hymt (experimental, see docs/MODELS.md)
+gpu = "auto" # HY-MT only. Use true for Vulkan or false for CPU.
+target_lang = "auto" # ES ↔ EN, or a fixed target such as "en", "es", "fr" (HY-MT)
