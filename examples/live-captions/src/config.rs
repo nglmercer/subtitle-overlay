@@ -10,6 +10,88 @@ use subtitle_overlay::{
     BackendPreference, Caption, CaptionStyle, OutputTarget, Overflow, Overlay, Placement, Span,
 };
 
+// HY-MT1.5's 33 base targets, in model card order. Prompt names are English.
+pub const TARGETS: [(&str, &str, &str); 33] = [
+    ("zh", "Chinese", "Chino"),
+    ("en", "English", "Inglés"),
+    ("fr", "French", "Francés"),
+    ("pt", "Portuguese", "Portugués"),
+    ("es", "Spanish", "Español"),
+    ("ja", "Japanese", "Japonés"),
+    ("tr", "Turkish", "Turco"),
+    ("ru", "Russian", "Ruso"),
+    ("ar", "Arabic", "Árabe"),
+    ("ko", "Korean", "Coreano"),
+    ("th", "Thai", "Tailandés"),
+    ("it", "Italian", "Italiano"),
+    ("de", "German", "Alemán"),
+    ("vi", "Vietnamese", "Vietnamita"),
+    ("ms", "Malay", "Malayo"),
+    ("id", "Indonesian", "Indonesio"),
+    ("tl", "Filipino", "Filipino"),
+    ("hi", "Hindi", "Hindi"),
+    ("zh-Hant", "Traditional Chinese", "Chino tradicional"),
+    ("pl", "Polish", "Polaco"),
+    ("cs", "Czech", "Checo"),
+    ("nl", "Dutch", "Neerlandés"),
+    ("km", "Khmer", "Jemer"),
+    ("my", "Burmese", "Birmano"),
+    ("fa", "Persian", "Persa"),
+    ("gu", "Gujarati", "Guyaratí"),
+    ("ur", "Urdu", "Urdu"),
+    ("te", "Telugu", "Telugu"),
+    ("mr", "Marathi", "Maratí"),
+    ("he", "Hebrew", "Hebreo"),
+    ("bn", "Bengali", "Bengalí"),
+    ("ta", "Tamil", "Tamil"),
+    ("uk", "Ukrainian", "Ucraniano"),
+];
+
+pub fn target_language(code: &str) -> Option<(&'static str, &'static str)> {
+    TARGETS
+        .iter()
+        .copied()
+        .find(|(id, _, _)| *id == code)
+        .map(|(id, name, _)| (id, name))
+}
+
+#[derive(Default, Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Gpu {
+    #[default]
+    Auto,
+    #[serde(untagged)]
+    Enabled(bool),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Translation {
+    pub engine: String,
+    pub gpu: Gpu,
+    pub target_lang: String,
+}
+
+impl Default for Translation {
+    fn default() -> Self {
+        Self {
+            engine: "marian".into(),
+            gpu: Gpu::Auto,
+            target_lang: "auto".into(),
+        }
+    }
+}
+
+impl Translation {
+    pub fn hymt(&self) -> bool {
+        self.engine == "hymt"
+    }
+
+    pub fn bilingual(&self) -> bool {
+        matches!(self.target_lang.as_str(), "auto" | "es" | "en")
+    }
+}
+
 pub fn data() -> PathBuf {
     env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -79,6 +161,7 @@ pub struct Config {
     pub speech_device: String,
     pub mode: String,
     pub model: String,
+    pub translation: Translation,
     pub models: PathBuf,
     pub partials: bool,
     pub partial_ms: u64,
@@ -171,6 +254,7 @@ impl Default for Config {
             speech_device: "vulkan".into(),
             mode: "bilingual".into(),
             model: "tiny".into(),
+            translation: Translation::default(),
             models,
             partials: true,
             partial_ms: 1800,
@@ -273,6 +357,22 @@ impl Config {
             tr(
                 "Invalid noise reduction mode",
                 "Reducción de ruido no válida"
+            )
+        );
+        ensure!(
+            matches!(self.translation.engine.as_str(), "marian" | "hymt"),
+            tr(
+                "Invalid translation engine",
+                "Motor de traducción no válido"
+            )
+        );
+        ensure!(
+            self.translation.bilingual()
+                || (self.translation.hymt()
+                    && target_language(&self.translation.target_lang).is_some()),
+            tr(
+                "Unsupported target for this engine",
+                "Idioma de destino incompatible con este motor"
             )
         );
         ensure!(
@@ -479,7 +579,8 @@ impl Config {
     }
     #[cfg(feature = "desktop")]
     pub fn needs_restart(&self, other: &Self) -> bool {
-        self.input != other.input
+        self.translation != other.translation
+            || self.input != other.input
             || self.diarization != other.diarization
             || self.speakers != other.speakers
             || self.mic != other.mic
@@ -556,6 +657,29 @@ mod tests {
         assert!(cfg.validate().is_err());
         Ok(())
     }
+    #[test]
+    fn translation_profile() -> Result<()> {
+        assert_eq!(Config::parse("")?.translation, Translation::default());
+        for gpu in ["true", "false", "'auto'"] {
+            let cfg = Config::parse(&format!(
+                "[translation]\nengine='hymt'\ntarget_lang='zh-Hant'\ngpu={gpu}"
+            ))?;
+            assert_eq!(
+                Config::parse(&toml::to_string(&cfg)?)?.translation,
+                cfg.translation
+            );
+        }
+        for field in [
+            "engine='bad'",
+            "target_lang='fr'",
+            "engine='hymt'\ntarget_lang='bad'",
+            "gpu='yes'",
+        ] {
+            assert!(Config::parse(&format!("[translation]\n{field}")).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn language_roundtrip() -> Result<()> {
         assert_eq!(Config::parse("")?.language, Language::System);

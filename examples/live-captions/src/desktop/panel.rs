@@ -279,7 +279,7 @@ impl Dashboard {
             ),
             Meter::new(
                 tr("Translation", "Traducción"),
-                "ES ↔ EN",
+                tr("Translation", "Traducción"),
                 "preferences-desktop-locale-symbolic",
             ),
         ];

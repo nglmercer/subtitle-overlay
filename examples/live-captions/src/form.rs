@@ -36,6 +36,9 @@ pub struct Form {
     limit: gtk::SpinButton,
     mic: gtk::ComboBoxText,
     noise_reduction: gtk::ComboBoxText,
+    engine: gtk::ComboBoxText,
+    gpu: gtk::ComboBoxText,
+    target_lang: gtk::ComboBoxText,
     model: gtk::ComboBoxText,
     partials: gtk::Switch,
     partial_ms: gtk::SpinButton,
@@ -132,6 +135,40 @@ impl Form {
             microphone.set_sensitive(id != "system");
             output.set_sensitive(id != "mic");
             identify.set_sensitive(id != "mic");
+        });
+        let engine = choice(
+            &sources,
+            tr("Translation engine", "Motor de traducción"),
+            &[("marian", "Marian"), ("hymt", "HY-MT · experimental")],
+        );
+        let gpu = choice(
+            &sources,
+            "HY-MT · GPU",
+            &[
+                ("auto", tr("Automatic", "Automática")),
+                ("true", "Vulkan"),
+                ("false", "CPU"),
+            ],
+        );
+        let target_lang = choice(
+            &sources,
+            tr("Target language", "Idioma de destino"),
+            &[("auto", "ES ↔ EN")],
+        );
+        let targets = target_lang.clone();
+        engine.connect_changed(move |engine| {
+            let current = value(&targets);
+            targets.remove_all();
+            targets.append(Some("auto"), "ES ↔ EN");
+            let hymt = value(engine) == "hymt";
+            for (code, en, es) in crate::config::TARGETS {
+                if hymt || matches!(code, "es" | "en") {
+                    targets.append(Some(code), tr(en, es));
+                }
+            }
+            if !targets.set_active_id(Some(&current)) {
+                targets.set_active_id(Some("auto"));
+            }
         });
         let model = choice(
             &sources,
@@ -357,6 +394,9 @@ impl Form {
             limit,
             mic,
             noise_reduction,
+            engine,
+            gpu,
+            target_lang,
             model,
             partials,
             partial_ms,
@@ -397,6 +437,9 @@ impl Form {
             &self.system,
             &self.mic,
             &self.noise_reduction,
+            &self.engine,
+            &self.gpu,
+            &self.target_lang,
             &self.model,
             &self.backend,
             &self.monitor,
@@ -470,7 +513,9 @@ impl Form {
     }
 
     pub fn partial_controls(&self, cfg: &Config) {
-        self.model.set_sensitive(cfg.mode != "original");
+        self.model
+            .set_sensitive(cfg.mode != "original" && !cfg.translation.hymt());
+        self.gpu.set_sensitive(cfg.translation.hymt());
         let show = cfg.mode != "translation";
         self.partials.set_sensitive(show);
         self.partial_ms.set_sensitive(show && cfg.partials);
@@ -589,6 +634,14 @@ impl Form {
             .set_value(c.diarization.similarity_threshold.into());
         set_editable(&self.mic, &c.mic);
         self.noise_reduction.set_active_id(Some(&c.noise_reduction));
+        self.engine.set_active_id(Some(&c.translation.engine));
+        self.target_lang
+            .set_active_id(Some(&c.translation.target_lang));
+        self.gpu.set_active_id(Some(match c.translation.gpu {
+            crate::config::Gpu::Auto => "auto",
+            crate::config::Gpu::Enabled(true) => "true",
+            crate::config::Gpu::Enabled(false) => "false",
+        }));
         self.model.set_active_id(Some(&c.model));
         self.partials.set_active(c.partials);
         self.partial_ms.set_value(c.partial_ms as f64);
@@ -630,6 +683,14 @@ impl Form {
             mode: selected(&self.mode, MODES).to_owned(),
             mic: value(&self.mic),
             noise_reduction: value(&self.noise_reduction),
+            translation: crate::config::Translation {
+                engine: value(&self.engine),
+                target_lang: value(&self.target_lang),
+                gpu: match value(&self.gpu).as_str() {
+                    "auto" => crate::config::Gpu::Auto,
+                    id => crate::config::Gpu::Enabled(id == "true"),
+                },
+            },
             model: value(&self.model),
             partials: self.partials.is_active(),
             partial_ms: number(&self.partial_ms)? as u64,
@@ -697,6 +758,16 @@ mod tests {
                 entry(&form.monitor).text(),
                 tr("All displays", "Todos los monitores")
             );
+            assert_eq!(form.read(&cfg)?, cfg);
+            assert!(!form.target_lang.set_active_id(Some("fr")));
+            assert!(form.engine.set_active_id(Some("hymt")));
+            assert!(form.target_lang.set_active_id(Some("fr")));
+            assert!(form.gpu.set_active_id(Some("false")));
+            let hy = form.read(&cfg)?;
+            assert!(hy.translation.hymt());
+            assert_eq!(hy.translation.target_lang, "fr");
+            assert_eq!(hy.translation.gpu, crate::config::Gpu::Enabled(false));
+            form.load(&cfg);
             assert_eq!(form.read(&cfg)?, cfg);
             form.profiles.open(None, None);
             assert_eq!(form.selected_profile(), "speaker:Speaker 1");
