@@ -87,6 +87,15 @@ impl Translation {
         self.engine == "hymt"
     }
 
+    pub fn route_target(&self, route: &str) -> Option<&'static str> {
+        // Codes such as zh-Hant can occur on either side of the separator.
+        route.match_indices('-').find_map(|(i, _)| {
+            target_language(&route[..i])?;
+            let (to, _) = target_language(&route[i + 1..])?;
+            (self.target_lang == "auto" || to == self.target_lang).then_some(to)
+        })
+    }
+
     pub fn bilingual(&self) -> bool {
         matches!(self.target_lang.as_str(), "auto" | "es" | "en")
     }
@@ -660,6 +669,13 @@ mod tests {
     #[test]
     fn translation_profile() -> Result<()> {
         assert_eq!(Config::parse("")?.translation, Translation::default());
+        let fixed = Config::parse("translation.target_lang='es'")?.translation;
+        assert_eq!(fixed.route_target("en-es"), Some("es"));
+        assert_eq!(fixed.route_target("es-en"), None);
+        assert_eq!(
+            Translation::default().route_target("zh-Hant-ja"),
+            Some("ja")
+        );
         for gpu in ["true", "false", "'auto'"] {
             let cfg = Config::parse(&format!(
                 "[translation]\nengine='hymt'\ntarget_lang='zh-Hant'\ngpu={gpu}"

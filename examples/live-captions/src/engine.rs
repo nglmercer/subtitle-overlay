@@ -162,6 +162,27 @@ impl Session {
         }
     }
 }
+type Route = std::result::Result<(&'static str, Option<String>), &'static str>;
+
+fn resolve_target(settings: &crate::config::Translation, detect: impl FnOnce() -> Route) -> Route {
+    if !settings.bilingual() {
+        // Neither the fastText veto nor the ES/EN dictionary applies here.
+        let (code, _) = crate::config::target_language(&settings.target_lang).ok_or(tr(
+            "Unknown target language",
+            "Idioma de destino desconocido",
+        ))?;
+        return Ok((code, None));
+    }
+    let (pair, direct) = detect()?;
+    if settings.route_target(pair).is_none() {
+        return Err(tr(
+            "Already in target language",
+            "Ya está en el idioma de destino",
+        ));
+    }
+    Ok((pair, direct))
+}
+
 struct Request {
     direction: &'static str,
     id: u64,
@@ -418,14 +439,17 @@ fn run(
                 let mut direction = None;
                 let mut direct = None;
                 if segment.complete && live.model().is_some() {
-                    match detector().resolve(&text, previous, mixed) {
+                    match resolve_target(&cfg.translation, || {
+                        detector().resolve(&text, previous, mixed)
+                    }) {
                         Ok((pair, translated)) => {
                             direction = Some(pair);
                             direct = translated;
                         }
                         Err(reason) => progress(tx, false, reason, Some(0.)),
                     }
-                } else if !segment.complete && live.model().is_some() {
+                } else if !segment.complete && live.model().is_some() && cfg.translation.bilingual()
+                {
                     if let Some(lang) = detector().partial(&text) {
                         mixed |= previous.is_some_and(|p| p != lang);
                         previous = Some(lang);
@@ -505,6 +529,21 @@ fn run(
 #[cfg(test)]
 mod evaluation {
     use super::*;
+
+    #[test]
+    fn target_routing() -> Result<()> {
+        let mut cfg = Config::parse("translation.engine='hymt'")?;
+        let detect = || Ok(("es-en", Some("Hello".to_owned())));
+        assert_eq!(resolve_target(&cfg.translation, detect), detect());
+        cfg.translation.target_lang = "es".into();
+        assert!(resolve_target(&cfg.translation, detect).is_err());
+        cfg.translation.target_lang = "fr".into();
+        assert_eq!(
+            resolve_target(&cfg.translation, || panic!("ES/EN detector called")),
+            Ok(("fr", None))
+        );
+        Ok(())
+    }
 
     #[test]
     fn full_queue_still_observes_stop() {
