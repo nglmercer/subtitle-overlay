@@ -103,9 +103,7 @@ The default `target_lang = "auto"` keeps automatic ES ↔ EN routing. Fixed `"es
 
 ### HY-MT draft setup
 
-**Publication pending.** The GGUF URL in `models.tsv` is a placeholder. Automatic GGUF download stays disabled until the publisher supplies the final byte count and SHA-256. Before release, pin the revision, replace the estimate and `PENDING`, remove the temporary local override and validate real translations on CPU and Vulkan.
-
-Until then, use Marian or place a trusted copy at `hymt/HY-Q2_K-imat.gguf` under the selected models directory. Export its independently verified lowercase SHA-256 as `HYMT_GGUF_SHA256` for preparation, verification and every launch, including the desktop. With the sample profile saved at the default location, run from the workspace root
+The GGUF is published at [melser/HY-MT1.5-1.8B-Q2_K-imat-GGUF](https://huggingface.co/melser/HY-MT1.5-1.8B-Q2_K-imat-GGUF). `models.tsv` pins revision `502c61bff42ad06722fa6cf8dbf9d5cb048287d9` with the exact byte count (777482368) and SHA-256, so preparation downloads and verifies it like every other artifact. Validate real translations on CPU and Vulkan before release. With the sample profile saved at the default location, run from the workspace root
 
 ```sh
 target/debug/live-captions prepare --mode bilingual

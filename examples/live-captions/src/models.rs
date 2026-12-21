@@ -60,9 +60,7 @@ pub fn prepare(
             };
             let report = |bytes| (done + bytes) as f64 / total as f64;
             progress(speech, report(0), rel);
-            if rel == GGUF && hash == "PENDING" {
-                check_local_gguf(&path)?;
-            } else if !verified(&path, size, hash)? {
+            if !verified(&path, size, hash)? {
                 ensure!(
                     download,
                     "{} · {}",
@@ -99,24 +97,6 @@ pub fn prepare(
 pub const CPU: &str = "llama/b7400-cpu.tar.gz";
 pub const VULKAN: &str = "llama/b7400-vulkan.tar.gz";
 pub const GGUF: &str = "hymt/HY-Q2_K-imat.gguf";
-
-// Draft only. Never trust an unpinned download. Remove this local override
-// when the publisher provides the final size and digest in models.tsv.
-fn check_local_gguf(path: &Path) -> Result<()> {
-    let hash = std::env::var("HYMT_GGUF_SHA256").context(tr(
-        "HY-MT publication pending. Set HYMT_GGUF_SHA256 for a local model (docs/MODELS.md).",
-        "HY-MT pendiente de publicación. Define HYMT_GGUF_SHA256 para un modelo local (docs/MODELS.md)."
-    ))?;
-    let size = path
-        .metadata()
-        .with_context(|| path.display().to_string())?
-        .len();
-    ensure!(
-        size > 0 && verified(path, size, &hash)?,
-        tr("Invalid local GGUF", "GGUF local no válido")
-    );
-    Ok(())
-}
 
 // Verify the exact bytes we unpack. Keep executables and their shared libraries
 // together in a private, per-process directory for the lifetime of the child.
@@ -298,16 +278,16 @@ pub fn inventory(cfg: &Config) -> [(usize, usize, u64); 2] {
         let files = selected(cfg, speech);
         let mut present = 0;
         let mut missing_bytes = 0;
-        for &(name, size, hash, _) in &files {
+        for &(name, size, _, _) in &files {
             let path = if name == RUNTIME {
                 crate::config::data().join(name)
             } else {
                 cfg.models.join(name)
             };
-            if path.metadata().is_ok_and(|m| {
-                m.is_file()
-                    && (m.len() == size || (name == GGUF && hash == "PENDING" && m.len() > 0))
-            }) {
+            if path
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() == size)
+            {
                 present += 1;
             } else {
                 missing_bytes += if name == RUNTIME { 13_425_244 } else { size };
@@ -354,9 +334,6 @@ pub fn available(cfg: &Config) -> Result<()> {
 pub fn check(root: &Path, prefix: &str) -> Result<()> {
     let mut count = 0;
     for (name, size, digest, _) in artifacts(prefix) {
-        if name == GGUF && digest == "PENDING" {
-            return check_local_gguf(&root.join(name));
-        }
         ensure!(
             verified(&root.join(name), size, digest)?,
             "{name} · {}",
